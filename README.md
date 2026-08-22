@@ -25,15 +25,15 @@ Trained on PF02826 (a NAD-binding enzyme domain, 2030 real sequences) and checke
 | Top-L/5 contact precision | **0.343** |
 | Top-L/10 contact precision | 0.294 |
 
-![Coupling heatmap vs real PDB contacts](figures/coupling_heatmap.png)
+![Coupling heatmap vs real PDB contacts](coupling_heatmap.png)
 
 The green lines below are coupling predictions that turned out to be real 3D contacts; red lines are predictions that weren't. Notice the green ones cluster together in one region of the structure — that's not a coincidence, it's what a working model should look like, since real contacts are spatially clustered by definition.
 
-![3D coupling map on PF02826/2NAD](figures/pymol_mapping_PF02826_L5.png)
+![3D coupling map on PF02826/2NAD](pymol_mapping_PF02826_L5.png)
 
 The same pipeline was re-run on a second, independent protein family (PF00018, an SH3 domain) against PDB 1SHG, with no code changes beyond pointing it at new data — Top-L/5 precision came out to 0.500 there, which is a real cross-family check, not a cherry-picked number.
 
-![3D coupling map on PF00018/1SHG](figures/pymol_mapping_PF00018_L5.png)
+![3D coupling map on PF00018/1SHG](pymol_mapping_PF00018_L5.png)
 
 ### A real experimental benchmark: GB1
 
@@ -44,11 +44,11 @@ The best test of any fitness-prediction model is real experimental data. I used 
 | Potts model alone | **0.440** | **0.374** |
 | Potts + GNN residual | 0.317 | 0.264 |
 
-![GB1 predicted vs experimental fitness](figures/gb1_prediction_scatter.png)
+![GB1 predicted vs experimental fitness](gb1_prediction_scatter.png)
 
 **The honest result: adding the GNN made predictions *worse*, not better.** I didn't hide this. I dug into why, and the most likely explanation is that GB1's real epistasis is concentrated in just four positions, which the pairwise Potts model already fits well from 149k real examples — there isn't much higher-order signal left over for a 54,000-parameter GNN to usefully learn from only 5,000 training examples, so it ends up fitting noise instead. The heatmap below shows the smoking gun: the GNN's learned corrections are huge for any pair touching one specific position, even though the real 3D structure gives no reason for that position to be special.
 
-![GB1 epistatic quartet structure vs learned coupling](figures/gb1_epistatic_quartet_heatmap.png)
+![GB1 epistatic quartet structure vs learned coupling](gb1_epistatic_quartet_heatmap.png)
 
 I think a negative result you understand is more valuable than a positive result you can't explain, so it's reported here in full rather than tuned away. The full investigation — including a gauge-invariance argument for *why* this happens mathematically — is in `docs/math_derivation.md`.
 
