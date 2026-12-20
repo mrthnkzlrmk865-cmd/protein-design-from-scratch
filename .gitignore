@@ -5,3 +5,6 @@ venv/
 data/checkpoints/
 *.egg-info/
 .DS_Store
+
+# benchmark run checkpoints (duplicated in the final result JSON)
+*.runs.jsonl

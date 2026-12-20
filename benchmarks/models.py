@@ -260,6 +260,12 @@ class PottsGNNResidualRegressor(FitnessModel):
     def n_trainable_parameters(self) -> int:
         return sum(p.numel() for p in self.gnn.parameters()) + 1
 
+    @property
+    def total_parameters(self) -> int:
+        """Trainable residual params plus the frozen pairwise base."""
+        base = sum(p.numel() for p in self.base.potts.parameters()) + 1
+        return self.n_trainable_parameters + base
+
 
 # --------------------------------------------------------------------------- #
 # C / D. MLP on one-hot (universal approximator) and a param-matched control
@@ -368,3 +374,259 @@ class ParameterMatchedMLP(MLPRegressor):
         hidden = hidden_for_param_budget(in_dim, depth, target_parameters)
         super().__init__(n_positions, n_states, hidden_dim=hidden, depth=depth, config=config)
         self.target_parameters = target_parameters
+
+
+# --------------------------------------------------------------------------- #
+# Sequence-conditioned GNN (next phase): node inputs are the SCORED sequence
+# --------------------------------------------------------------------------- #
+
+
+def complete_graph_edges(n_positions: int) -> torch.Tensor:
+    """Directed edges of the complete graph on n_positions nodes (no self-loops)."""
+    src, dst = [], []
+    for i in range(n_positions):
+        for j in range(n_positions):
+            if i != j:
+                src.append(i)
+                dst.append(j)
+    return torch.tensor([src, dst], dtype=torch.long)
+
+
+class _SeqGNN(nn.Module):
+    """Batched message-passing net whose node inputs encode the scored sequence.
+
+    Node feature for position i of sequence x: one-hot(x_i) (S dims) concatenated
+    with a positional identity one-hot (L dims), and optionally a static Potts
+    context vector (S dims). Because the node inputs depend on the scored
+    sequence, the graph-level readout is a nonlinear function of the whole
+    sequence and CAN represent higher-order interactions -- unlike the static-
+    field GNN whose correction is fixed per model. Message passing is batched
+    over candidate sequences; the readout sums over nodes (permutation-equivariant
+    aggregation) and maps to one scalar residual per sequence.
+    """
+
+    def __init__(
+        self,
+        n_positions: int,
+        n_states: int,
+        hidden_dim: int,
+        n_layers: int,
+        edge_index: torch.Tensor,
+        context_dim: int = 0,
+        readout: str = "concat",
+    ):
+        super().__init__()
+        self.L = n_positions
+        self.S = n_states
+        self.H = hidden_dim
+        self.n_layers = n_layers
+        self.context_dim = context_dim
+        if readout not in ("concat", "sum"):
+            raise ValueError("readout must be 'concat' or 'sum'")
+        self.readout_mode = readout
+        self.register_buffer("edge_index", edge_index)
+        self.register_buffer("pos_onehot", torch.eye(n_positions))
+        in_dim = n_states + n_positions + context_dim
+        self.node_embed = nn.Linear(in_dim, hidden_dim)
+        self.msg = nn.ModuleList([
+            nn.Sequential(nn.Linear(2 * hidden_dim, hidden_dim), nn.SiLU(),
+                          nn.Linear(hidden_dim, hidden_dim))
+            for _ in range(n_layers)
+        ])
+        self.upd = nn.ModuleList([
+            nn.Sequential(nn.Linear(2 * hidden_dim, hidden_dim), nn.SiLU(),
+                          nn.Linear(hidden_dim, hidden_dim))
+            for _ in range(n_layers)
+        ])
+        # The readout turns the message-passed node embeddings into one scalar.
+        # "sum" is permutation-invariant pooling but dilutes localized
+        # higher-order signal (it struggles to fit pure k-way targets). "concat"
+        # keeps the per-position embeddings (valid because this is a fixed-size,
+        # position-identified graph), so the final MLP sees all node states
+        # jointly and the model is genuinely higher-order capable.
+        readout_in = hidden_dim * (n_positions if readout == "concat" else 1)
+        self.readout = nn.Sequential(
+            nn.Linear(readout_in, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, 1)
+        )
+
+    def forward(self, X: torch.Tensor, context: torch.Tensor | None = None) -> torch.Tensor:
+        N = X.shape[0]
+        oh = F.one_hot(X, num_classes=self.S).to(torch.float32)         # (N,L,S)
+        pos = self.pos_onehot.unsqueeze(0).expand(N, -1, -1)            # (N,L,L)
+        feats = [oh, pos]
+        if self.context_dim:
+            if context is None:
+                raise ValueError("context expected but not provided")
+            feats.append(context.unsqueeze(0).expand(N, -1, -1))       # (N,L,ctx)
+        node = torch.cat(feats, dim=-1)
+        g = self.node_embed(node)                                      # (N,L,H)
+        src, dst = self.edge_index[0], self.edge_index[1]
+        for layer in range(self.n_layers):
+            messages = self.msg[layer](torch.cat([g[:, src, :], g[:, dst, :]], dim=-1))
+            agg = torch.zeros(N, self.L, self.H, dtype=g.dtype)
+            agg.index_add_(1, dst, messages)
+            g = g + self.upd[layer](torch.cat([g, agg], dim=-1))
+        if self.readout_mode == "sum":
+            pooled = g.sum(dim=1)                                       # (N,H)
+        else:
+            pooled = g.reshape(N, self.L * self.H)                      # (N,L*H)
+        return self.readout(pooled).squeeze(-1)                        # (N,)
+
+
+class SequenceConditionedGNNRegressor(FitnessModel):
+    """B_sequence: a sequence-conditioned GNN residual on a frozen pairwise base.
+
+    predict(x) = A(x) [frozen] + gnn_residual(x). The GNN's node inputs are the
+    scored sequence's one-hot plus positional identity (and optional static
+    Potts context), so its residual depends on the whole sequence and can model
+    genuine higher-order interactions. The graph topology is either the complete
+    graph (default; does not presuppose which positions interact) or the sparse
+    Potts-derived top-k graph (ablation).
+    """
+
+    name = "B_sequence:seq-gnn"
+
+    def __init__(
+        self,
+        base: PairwiseRegressor,
+        hidden_dim: int = 16,
+        n_layers: int = 3,
+        topology: str = "complete",
+        top_k: int = 4,
+        use_potts_context: bool = False,
+        readout: str = "concat",
+        config: TrainConfig | None = None,
+    ):
+        self.base = base
+        self.L = base.L
+        self.S = base.S
+        self.config = config or TrainConfig()
+        self.topology = topology
+        self.readout = readout
+        # Freeze the base; only the residual trains.
+        for p in self.base.potts.parameters():
+            p.requires_grad = False
+        self.base.bias.requires_grad = False
+
+        if topology == "complete":
+            edge_index = complete_graph_edges(self.L)
+        elif topology == "topk":
+            J_full = self.base.potts.get_symmetric_J()
+            edge_index, _ = build_topk_graph(
+                J_full, top_k=min(top_k, self.L - 1), min_sequence_separation=1
+            )
+        else:
+            raise ValueError("topology must be 'complete' or 'topk'")
+
+        self.use_potts_context = use_potts_context
+        # Static Potts field as optional context (drop the gap column to align
+        # with the S synthetic states). It is CONTEXT only; it never replaces
+        # the sequence-dependent node features.
+        if use_potts_context:
+            self._context = self.base.potts.h.detach()[:, 1:].contiguous()  # (L,S)
+            context_dim = self.S
+        else:
+            self._context = None
+            context_dim = 0
+
+        torch.manual_seed(self.config.seed)
+        self.gnn = _SeqGNN(self.L, self.S, hidden_dim, n_layers, edge_index,
+                           context_dim, readout=readout)
+
+    def _base_term(self, X: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            return self.base._raw(X + 1).detach()
+
+    def _raw(self, X: torch.Tensor) -> torch.Tensor:
+        return self._base_term(X) + self.gnn(X, self._context)
+
+    def fit(self, split: Split) -> dict:
+        torch.manual_seed(self.config.seed)
+        Xtr = _to_long(split.train.X)
+        Xva = _to_long(split.val.X)
+        ytr = _to_float(split.train.y_obs)
+        yva = _to_float(split.val.y_obs)
+        return _train_full_batch(
+            list(self.gnn.parameters()), self._raw, Xtr, ytr, Xva, yva, self.gnn, self.config
+        )
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        self.gnn.eval()
+        with torch.no_grad():
+            return self._raw(_to_long(X)).numpy()
+
+    @property
+    def n_trainable_parameters(self) -> int:
+        return sum(p.numel() for p in self.gnn.parameters())
+
+    @property
+    def total_parameters(self) -> int:
+        base = sum(p.numel() for p in self.base.potts.parameters()) + 1
+        return self.n_trainable_parameters + base
+
+
+class ResidualMLPRegressor(FitnessModel):
+    """D_sequence: an MLP residual on the SAME frozen pairwise base as B_sequence.
+
+    predict(x) = A(x) [frozen] + mlp(one-hot(x)). This shares B_sequence's fixed
+    component exactly, so comparing it to B_sequence isolates "graph-structured
+    message passing" from "a generic residual of the same trainable size". The
+    hidden width is chosen so the trainable parameter count is >= a target
+    (B_sequence's), and the exact counts are reported rather than assumed equal.
+    """
+
+    name = "D_sequence:residual-mlp"
+
+    def __init__(
+        self,
+        base: PairwiseRegressor,
+        target_parameters: int,
+        depth: int = 2,
+        config: TrainConfig | None = None,
+    ):
+        self.base = base
+        self.L = base.L
+        self.S = base.S
+        self.config = config or TrainConfig()
+        for p in self.base.potts.parameters():
+            p.requires_grad = False
+        self.base.bias.requires_grad = False
+        self.in_dim = self.L * self.S
+        self.target_parameters = target_parameters
+        hidden = hidden_for_param_budget(self.in_dim, depth, target_parameters)
+        torch.manual_seed(self.config.seed)
+        self.net = _MLP(self.in_dim, hidden, depth)
+
+    def _base_term(self, X: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            return self.base._raw(X + 1).detach()
+
+    def _onehot(self, X: torch.Tensor) -> torch.Tensor:
+        return F.one_hot(X, num_classes=self.S).reshape(X.shape[0], -1).to(torch.float32)
+
+    def _raw(self, X: torch.Tensor) -> torch.Tensor:
+        return self._base_term(X) + self.net(self._onehot(X))
+
+    def fit(self, split: Split) -> dict:
+        torch.manual_seed(self.config.seed)
+        Xtr = _to_long(split.train.X)
+        Xva = _to_long(split.val.X)
+        ytr = _to_float(split.train.y_obs)
+        yva = _to_float(split.val.y_obs)
+        return _train_full_batch(
+            list(self.net.parameters()), self._raw, Xtr, ytr, Xva, yva, self.net, self.config
+        )
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        self.net.eval()
+        with torch.no_grad():
+            return self._raw(_to_long(X)).numpy()
+
+    @property
+    def n_trainable_parameters(self) -> int:
+        return sum(p.numel() for p in self.net.parameters())
+
+    @property
+    def total_parameters(self) -> int:
+        base = sum(p.numel() for p in self.base.potts.parameters()) + 1
+        return self.n_trainable_parameters + base

@@ -74,6 +74,21 @@ represent 3rd/4th-order interactions. So the active ingredient is model capacity
 not the graph structure. Full tables, mechanism and limitations:
 [`docs/synthetic_epistasis_benchmark.md`](docs/synthetic_epistasis_benchmark.md).
 
+That raised the obvious follow-up: a GNN whose node inputs encode the *scored
+sequence* (not the static field) is no longer pairwise-bounded — is message
+passing then competitive? A separately versioned benchmark builds that model
+(`B_sequence`) and compares it to the legacy static GNN (`B_static`), the
+pairwise ceiling, a plain MLP, and a **parameter-matched** MLP residual on the
+same frozen base, over pure (ANOVA-centered) third/fourth/mixed-order
+landscapes. The candid finding: `B_sequence` **is** genuinely higher-order
+capable (pure third-order interpolation 0.83 vs the pairwise ceiling 0.70, and
+it fits a pure 3-way toy target exactly), but a same-size generic MLP residual
+still beats it (0.97), it gains nothing on fourth-order, its advantage collapses
+under extrapolation, and complete-vs-sparse graph topology is indistinguishable
+— so again capacity, not graph structure, is the active ingredient. Tables,
+equations, ablations and limitations:
+[`docs/sequence_conditioned_gnn_benchmark.md`](docs/sequence_conditioned_gnn_benchmark.md).
+
 Separately, an **objective-agnostic robust sequence optimizer** (simulated
 annealing with a mean/CVaR robust objective, `J = (1−λ)·mean(E) + λ·CVaR_upper(E)`)
 searches for sequences that stay good across a set of evaluation scenarios rather
@@ -126,11 +141,13 @@ scripts/
   train_gnn_residual.py     two-stage GNN training (synthetic validation)
   run_gb1_benchmark.py      the real experimental GB1 benchmark
   run_synthetic_benchmark.py the synthetic higher-order epistasis benchmark
+  run_sequence_conditioned_benchmark.py sequence-conditioned GNN vs matched MLP
 
 docs/
   math_derivation.md              Potts/PLM math, derived by hand
   robust_annealing_review.md      annealing engine review + investigations
   synthetic_epistasis_benchmark.md benchmark design, A/B/C/D results, mechanism
+  sequence_conditioned_gnn_benchmark.md seq-conditioned GNN vs matched MLP residual
   audit_and_deliverables.md       audit, commit log, reproducibility, next phase
 
 data/                  real MSAs, real PDB structures, real experimental data
