@@ -1,0 +1,36 @@
+data_authlabel
+#
+# Synthetic fixture for row-level mmCIF author/label fallback.
+# Columns carry BOTH auth_* and label_* for atom/comp/asym/seq.
+# Row 1 (ALA): auth_seq=201 valid, label_seq=1   -> author preferred  -> resi 201
+# Row 2 (GLY): auth_atom/comp/asym/seq all '?'   -> label fallback     -> resi 202
+# Row 3 (SER): auth_seq='.'                        -> label fallback     -> resi 203
+# Row 4 (TRP): auth_seq=204 valid, label_seq=4   -> author preferred  -> resi 204
+# Row 5 (VAL): auth_seq='?' AND label_seq='.'      -> malformed, skipped
+# Resolved chain = A for all; sequence = AGSW (VAL row skipped).
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.auth_atom_id
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.auth_comp_id
+_atom_site.label_comp_id
+_atom_site.auth_asym_id
+_atom_site.label_asym_id
+_atom_site.auth_seq_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.type_symbol
+_atom_site.pdbx_PDB_model_num
+ATOM 1 CA CA . ALA ALA A A 201 1 ? 0.000 0.000 0.000 1.00 10.00 C 1
+ATOM 2 ?  CA . ?   GLY ?  A ?   202 ? 1.500 0.000 0.000 1.00 10.00 C 1
+ATOM 3 CA CA . SER SER A A .   203 ? 3.000 0.000 0.000 1.00 10.00 C 1
+ATOM 4 CA CA . TRP TRP A A 204 4 ? 4.500 0.000 0.000 1.00 10.00 C 1
+ATOM 5 CA CA . VAL VAL A A ?   .   ? 6.000 0.000 0.000 1.00 10.00 C 1
+#

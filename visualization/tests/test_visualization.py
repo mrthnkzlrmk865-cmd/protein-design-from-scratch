@@ -18,13 +18,15 @@ from pathlib import Path
 from visualization import (
     load_structure,
     map_sequence_to_structure,
+    structure_to_pdb,
     visualize_structure,
     StructureViewer,
     StructureParseError,
     ViewerError,
     ResidueId,
 )
-from visualization.structure_loader import parse_pdb
+from visualization.structure_loader import parse_pdb, Chain, Residue
+from visualization.py3dmol_viewer import _ensure_write_html, TESTED_PY3DMOL_VERSION
 
 _HERE = Path(__file__).resolve().parent
 _FIX = _HERE / "fixtures"
@@ -32,6 +34,55 @@ _PROJECT_ROOT = _HERE.parent.parent
 _GB1_PDB = _PROJECT_ROOT / "data" / "pdb_cache" / "1PGB.pdb"
 GB1_WT = "MTYKLILNGKTLKGETTTEAVDAATAEKVFKQYANDNGVDGEWTYDDATKTFTVTE"
 GB1_QUARTET = [39, 40, 41, 54]
+
+# One-letter -> three-letter, for building synthetic chains in alignment tests.
+_ONE_TO_THREE = {
+    "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS",
+    "Q": "GLN", "E": "GLU", "G": "GLY", "H": "HIS", "I": "ILE",
+    "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE", "P": "PRO",
+    "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
+}
+
+
+def _make_chain(seq: str, chain_id: str = "A", start: int = 1) -> Chain:
+    """A synthetic Chain whose observed one-letter sequence is ``seq``."""
+    ch = Chain(chain_id=chain_id)
+    for i, aa in enumerate(seq):
+        ch.residues.append(
+            Residue(res_id=ResidueId(chain_id, start + i, " "),
+                    res_name=_ONE_TO_THREE[aa])
+        )
+    return ch
+
+
+def _pdb_atom(serial, name, resn, chain, resseq, x, y, z,
+              occ="  1.00", b=" 10.00", elem="C", alt=" ", rec="ATOM  "):
+    """Format a single ATOM/HETATM line with exact PDB column placement.
+
+    ``x``/``y``/``z``/``occ``/``b`` are given as pre-formatted right-justified
+    strings so a test can inject a blank/garbage field deliberately.
+    """
+    line = list(" " * 80)
+
+    def put(s, a):
+        for k, ch in enumerate(s):
+            line[a + k] = ch
+
+    put(rec, 0)
+    put(f"{serial:>5}", 6)
+    nm = name.ljust(4) if len(name) >= 4 else (" " + name).ljust(4)
+    put(nm[:4], 12)
+    line[16] = alt
+    put(f"{resn[:3]:>3}", 17)
+    line[21] = chain
+    put(f"{resseq:>4}", 22)
+    put(f"{x:>8}"[:8], 30)
+    put(f"{y:>8}"[:8], 38)
+    put(f"{z:>8}"[:8], 46)
+    put(f"{occ:>6}"[:6], 54)
+    put(f"{b:>6}"[:6], 60)
+    put(f"{elem:>2}", 76)
+    return "".join(line).rstrip()
 
 
 # --------------------------------------------------------------------------- #
@@ -350,6 +401,230 @@ class TestCliProvenance(unittest.TestCase):
         )
         # and both agree with this test module's local copy
         self.assertEqual(self._extract(bench, "GB1_WT_SEQUENCE").strip('"'), GB1_WT)
+
+
+# --------------------------------------------------------------------------- #
+# Multi-chain sequence mapping must be explicit (phase 3.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestMultiChainMapping(unittest.TestCase):
+    def _html(self):
+        return Path(tempfile.mkdtemp()) / "o.html"
+
+    def test_single_chain_auto_mapping(self):
+        # gap.pdb has exactly one chain -> auto-selection is allowed. The chain
+        # observes residues 1,2,4 (M,T,Y); reference "MTY" maps to all three.
+        rep = visualize_structure(_FIX / "gap.pdb", out_html=self._html(),
+                                  sequence="MTY")
+        self.assertEqual(rep["mapping"]["chain_id"], "A")
+        self.assertEqual(rep["mapping"]["n_mapped"], 3)
+        self.assertEqual(rep["mapping"]["coverage"], 1.0)
+
+    def test_multichain_mapping_without_chain_raises(self):
+        with self.assertRaises(ViewerError):
+            visualize_structure(_FIX / "multi_chain.pdb", out_html=self._html(),
+                                sequence="AGSV")
+
+    def test_multichain_mapping_with_explicit_chain(self):
+        rep = visualize_structure(_FIX / "multi_chain.pdb", out_html=self._html(),
+                                  chain="B", sequence="KE")
+        self.assertEqual(rep["mapping"]["chain_id"], "B")
+        self.assertEqual(rep["mapping"]["coverage"], 1.0)
+
+    def test_explicit_missing_chain_raises(self):
+        with self.assertRaises(StructureParseError):
+            visualize_structure(_FIX / "multi_chain.pdb", out_html=self._html(),
+                                chain="Z", sequence="AGSV")
+
+
+# --------------------------------------------------------------------------- #
+# mmCIF row-level author/label fallback (phase 3.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestMmcifAuthLabelFallback(unittest.TestCase):
+    def test_row_level_fallback_and_skip(self):
+        s = load_structure(_FIX / "auth_label.cif")
+        self.assertEqual(s.chain_ids(), ["A"])        # chain resolved to A
+        chain = s.get_chain("A")
+        nums = [r.res_id.seq_num for r in chain.polymer_residues()]
+        # author numbers used where valid (201, 204); label used where auth is
+        # '?'/'.' (202, 203); the all-missing-seq row (VAL) is skipped.
+        self.assertEqual(nums, [201, 202, 203, 204])
+        self.assertEqual(chain.sequence_one_letter(), "AGSW")
+        m = map_sequence_to_structure("AGSW", chain)
+        self.assertEqual(m.coverage, 1.0)
+        self.assertEqual(m.residue_for_position(2), ResidueId("A", 202, " "))
+
+
+# --------------------------------------------------------------------------- #
+# Strict coordinate validation (phase 3.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestCoordinateValidation(unittest.TestCase):
+    def test_valid_coordinates(self):
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "   1.000", "   2.000", "   3.000")
+        s = parse_pdb(txt + "\n")
+        ca = s.get_chain("A").polymer_residues()[0].atom("CA")
+        self.assertEqual((ca.x, ca.y, ca.z), (1.0, 2.0, 3.0))
+
+    def test_blank_mandatory_coordinate_raises(self):
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "        ", "   2.000", "   3.000")
+        with self.assertRaises(StructureParseError):
+            parse_pdb(txt + "\n")
+
+    def test_non_numeric_coordinate_raises(self):
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "   ABCDE", "   2.000", "   3.000")
+        with self.assertRaises(StructureParseError):
+            parse_pdb(txt + "\n")
+
+    def test_nan_coordinate_raises(self):
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "     NaN", "   2.000", "   3.000")
+        with self.assertRaises(StructureParseError):
+            parse_pdb(txt + "\n")
+
+    def test_inf_coordinate_raises(self):
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "     inf", "   2.000", "   3.000")
+        with self.assertRaises(StructureParseError):
+            parse_pdb(txt + "\n")
+
+    def test_missing_optional_occupancy_and_bfactor_default(self):
+        # blank occupancy/B-factor -> documented defaults (1.0 / 0.0), no error.
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "   1.000", "   2.000", "   3.000",
+                        occ="      ", b="      ")
+        s = parse_pdb(txt + "\n")
+        ca = s.get_chain("A").polymer_residues()[0].atom("CA")
+        self.assertEqual(ca.occupancy, 1.0)
+        self.assertEqual(ca.b_factor, 0.0)
+
+    def test_invalid_nonblank_occupancy_raises(self):
+        # a non-blank but unparseable optional field is rejected (explicit policy).
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "   1.000", "   2.000", "   3.000",
+                        occ="  oops")
+        with self.assertRaises(StructureParseError):
+            parse_pdb(txt + "\n")
+
+    def test_malformed_coordinate_never_becomes_origin(self):
+        txt = _pdb_atom(1, "CA", "ALA", "A", 1, "   ABCDE", "   2.000", "   3.000")
+        try:
+            parse_pdb(txt + "\n")
+            self.fail("expected StructureParseError")
+        except StructureParseError:
+            pass  # correct: rejected, not silently placed at (0,0,0)
+
+
+# --------------------------------------------------------------------------- #
+# Alternate-location consistency: parser-selected atoms are what gets rendered
+# --------------------------------------------------------------------------- #
+
+
+class TestAltLocRenderingPolicy(unittest.TestCase):
+    def test_serialized_model_keeps_parser_selected_conformer(self):
+        # altloc.pdb residue 1 CA: altloc A (occ 0.70, x=1.000) vs B (occ 0.30,
+        # x=9.000). The parser keeps the higher-occupancy atom (x=1.000).
+        s = load_structure(_FIX / "altloc.pdb")
+        res1 = s.get_chain("A").polymer_residues()[0]
+        self.assertEqual(res1.alt_locs, {"A", "B"})
+        self.assertEqual(res1.atom("CA").x, 1.0)
+        pdb = structure_to_pdb(s)
+        self.assertIn("1.000", pdb)
+        self.assertNotIn("9.000", pdb)      # dropped conformer not serialized
+        # exactly one CA line for residue 1
+        ca_lines = [ln for ln in pdb.splitlines()
+                    if ln.startswith(("ATOM", "HETATM")) and ln[12:16].strip() == "CA"]
+        self.assertEqual(len(ca_lines), 2)  # residue 1 and residue 2, one each
+
+    def test_viewer_html_renders_selected_conformer(self):
+        out = Path(tempfile.mkdtemp()) / "alt.html"
+        visualize_structure(_FIX / "altloc.pdb", out_html=out, chain="A")
+        html = out.read_text()
+        # the embedded model carries the parser-selected conformer only
+        self.assertIn("1.000", html)
+        self.assertNotIn("9.000", html)
+
+    def test_multichar_chain_rejected_by_serializer(self):
+        s = load_structure(_FIX / "altloc.pdb")
+        s.get_chain("A").chain_id = "AA"          # force an unrenderable id
+        s.chains["AA"] = s.chains.pop("A")
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(s)
+
+
+# --------------------------------------------------------------------------- #
+# py3Dmol version/compatibility + offline behavior (phase 3.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestPy3DmolCompatibility(unittest.TestCase):
+    def test_tested_version_constant(self):
+        self.assertEqual(TESTED_PY3DMOL_VERSION, "3.0.0")
+
+    def test_missing_write_html_api_raises(self):
+        class _Fake:  # lacks write_html
+            pass
+        with self.assertRaises(ViewerError):
+            _ensure_write_html(_Fake())
+
+    def test_html_loads_3dmol_from_cdn_not_offline(self):
+        # Documents (and guards) that exported HTML is NOT fully offline: the
+        # 3Dmol.js library is loaded from a CDN, only the model is embedded.
+        out = Path(tempfile.mkdtemp()) / "o.html"
+        visualize_structure(_GB1_PDB, out_html=out, chain="A")
+        html = out.read_text()
+        self.assertIn("cdn.jsdelivr.net", html)
+        self.assertIn("3Dmol", html)
+
+
+# --------------------------------------------------------------------------- #
+# Alignment integrity on repetitive sequences (phase 3.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestAlignmentAmbiguity(unittest.TestCase):
+    def test_repeat_rich_full_match_is_deterministic(self):
+        chain = _make_chain("AAAAAAAA", start=1)
+        m1 = map_sequence_to_structure("AAAAAAAA", chain)
+        m2 = map_sequence_to_structure("AAAAAAAA", chain)
+        self.assertEqual(m1.pairs, m2.pairs)
+        self.assertEqual(m1.coverage, 1.0)
+        # a full identity match maps position i -> the i-th residue
+        for p in range(1, 9):
+            self.assertEqual(m1.residue_for_position(p), ResidueId("A", p, " "))
+
+    def test_deletion_near_repeat_reports_one_unmapped(self):
+        # reference has 5 A's; structure is missing one (4 A's observed).
+        chain = _make_chain("AAAA", start=1)
+        m = map_sequence_to_structure("AAAAA", chain)
+        self.assertEqual(m.n_mapped, 4)
+        self.assertEqual(len(m.unmapped), 1)       # exactly one position unmapped
+        self.assertEqual(m.mismatches, [])
+        # internal consistency: mapped + unmapped covers every reference position
+        self.assertEqual(sorted(list(m.pairs) + m.unmapped),
+                         list(range(1, 6)))
+
+    def test_insertion_near_repeat_reports_structure_only(self):
+        # structure has an extra A the reference lacks (insertion in structure).
+        chain = _make_chain("AAAAA", start=1)
+        m = map_sequence_to_structure("AAAA", chain)
+        self.assertEqual(m.n_mapped, 4)
+        self.assertEqual(m.unmapped, [])
+        self.assertEqual(len(m.structure_only), 1)  # the uncovered residue
+        self.assertEqual(m.mismatches, [])
+
+    def test_repeat_with_embedded_distinct_residue_consistent(self):
+        # a distinct residue inside a repeat anchors the alignment.
+        chain = _make_chain("AAAKAAA", start=10)
+        m = map_sequence_to_structure("AAAKAAA", chain)
+        self.assertEqual(m.coverage, 1.0)
+        self.assertEqual(m.residue_for_position(4), ResidueId("A", 13, " "))  # K
+        # every reference position is accounted for exactly once
+        self.assertEqual(
+            sorted(list(m.pairs) + m.unmapped), list(range(1, 8))
+        )
+        # no position is both mapped and unmapped
+        self.assertTrue(set(m.pairs).isdisjoint(set(m.unmapped)))
 
 
 if __name__ == "__main__":

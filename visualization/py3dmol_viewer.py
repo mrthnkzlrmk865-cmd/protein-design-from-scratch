@@ -1,15 +1,28 @@
-"""Interactive 3D viewer built on py3Dmol, exported to standalone HTML.
+"""Interactive 3D viewer built on py3Dmol, exported to HTML.
 
-Wraps py3Dmol (version verified at import: >= 2.0, ``write_html`` API) to render
-a cartoon/ribbon view with chain-aware coloring, a configurable background, a
-sensible initial camera (fit-to-view), and residue highlighting either by
-explicit structure ``ResidueId`` or by reference-sequence position (via a
-``MappingResult``). Rotation and zoom are provided interactively by the 3Dmol.js
-viewer in the generated HTML.
+Wraps py3Dmol (requirements pin ``>=2.0``; tested with 3.0.0, which provides the
+``write_html`` export API) to render a cartoon/ribbon view with chain-aware
+coloring, a configurable background, a sensible initial camera (fit-to-view),
+and residue highlighting either by explicit structure ``ResidueId`` or by
+reference-sequence position (via a ``MappingResult``). Rotation and zoom are
+provided interactively by the 3Dmol.js viewer in the generated HTML.
 
 All chain/residue references are validated against the parsed structure, so a
 request for a chain or residue that does not exist raises a clear ``ViewerError``
-rather than silently producing an empty highlight.
+rather than silently producing an empty highlight. For a multi-chain structure,
+sequence mapping requires an explicit chain -- the viewer never guesses.
+
+Alternate-location policy: the high-level ``visualize_structure`` feeds 3Dmol a
+*normalized* model built from the parser's selected atoms
+(``structure_loader.structure_to_pdb``), i.e. the single highest-occupancy atom
+per name after the loader's deterministic collapse. It does not hand 3Dmol the
+raw file and rely on 3Dmol.js's own alternate-location handling, so the rendered
+conformer is exactly the one the parser chose.
+
+Offline behavior: ``write_html`` embeds the molecular model inline, but the
+generated page loads the 3Dmol.js library from a CDN
+(``cdn.jsdelivr.net``). The HTML is therefore self-contained in *data* but
+requires an internet connection to render; it is not fully offline.
 
 Rendering a structure is a visualization act only: it does not validate folding,
 stability, binding, or function, and no such claim should be made from a view.
@@ -19,10 +32,31 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import py3Dmol  # declared in requirements.txt (>=2.0); 3.x provides write_html
+import py3Dmol  # requirements.txt pins >=2.0; tested with 3.0.0 (write_html API)
 
-from .structure_loader import Structure, ResidueId, load_structure
+from .structure_loader import (
+    Structure,
+    ResidueId,
+    load_structure,
+    structure_to_pdb,
+)
 from .residue_mapping import MappingResult, map_sequence_to_structure
+
+# The viewer depends on py3Dmol's ``view.write_html(file_object, fullpage=...)``
+# method for HTML export. This is the version-tested value used in the docs and
+# the runtime capability check below.
+TESTED_PY3DMOL_VERSION = "3.0.0"
+
+
+def _ensure_write_html(view: "py3Dmol.view") -> None:
+    """Fail clearly if the installed py3Dmol lacks the HTML-export API."""
+    if not hasattr(view, "write_html"):
+        installed = getattr(py3Dmol, "__version__", "unknown")
+        raise ViewerError(
+            "the installed py3Dmol (version "
+            f"{installed}) does not provide the required 'write_html' export "
+            f"API; install py3Dmol>=2.0 (tested with {TESTED_PY3DMOL_VERSION})"
+        )
 
 # A readable, colorblind-friendly-ish qualitative palette for per-chain coloring.
 _CHAIN_PALETTE = [
@@ -174,6 +208,7 @@ class StructureViewer:
     def to_html(self, out_path: str | Path, fullpage: bool = True) -> Path:
         """Write a standalone, browser-openable HTML file; returns its path."""
         out_path = Path(out_path)
+        _ensure_write_html(self._view)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         # py3Dmol's write_html accepts a writable file object (per its docstring);
         # we open it ourselves so the handle is closed deterministically (passing
@@ -213,10 +248,12 @@ def visualize_structure(
     output path. Raises ``StructureParseError``/``ViewerError`` on bad input.
     """
     structure = load_structure(path)
-    raw_text = Path(path).read_text()
+    # Render the parser's selected atoms (post altloc-collapse), not the raw
+    # file, so the viewer and the parser agree on which atoms exist.
+    model_text = structure_to_pdb(structure)
 
     viewer = StructureViewer(
-        structure, raw_text, structure.fmt,
+        structure, model_text, "pdb",
         width=width, height=height, background=background,
     )
     viewer.set_base_style(chain=chain, representation=representation)
@@ -234,8 +271,21 @@ def visualize_structure(
 
     mapping: MappingResult | None = None
     if sequence is not None:
-        target_chain = structure.get_chain(chain) if chain else \
-            structure.get_chain(structure.chain_ids()[0])
+        if chain is None:
+            # Auto-selection is acceptable only for a single-chain structure.
+            # For a multi-chain structure, refuse to guess which chain the
+            # sequence belongs to (a silent wrong-chain mapping is worse than an
+            # error).
+            chain_ids = structure.chain_ids()
+            if len(chain_ids) != 1:
+                raise ViewerError(
+                    f"structure has multiple chains ({chain_ids}); an explicit "
+                    "chain is required for sequence mapping (no chain is chosen "
+                    "automatically for a multi-chain structure)"
+                )
+            target_chain = structure.get_chain(chain_ids[0])
+        else:
+            target_chain = structure.get_chain(chain)  # validates existence
         mapping = map_sequence_to_structure(sequence, target_chain)
         report["mapping"] = {
             "chain_id": mapping.chain_id,
