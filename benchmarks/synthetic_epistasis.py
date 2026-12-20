@@ -69,6 +69,7 @@ class GroundTruth:
     n_states: int
     terms: tuple[InteractionTerm, ...]
     seed: int
+    pure: bool = False  # True if every term is a centered pure-interaction tensor
 
     @property
     def order_counts(self) -> dict[int, int]:
@@ -111,8 +112,11 @@ class GroundTruth:
     def variance_by_order(self, X: np.ndarray) -> dict[int, float]:
         """Fraction of total fitness variance explained by each order on X.
 
-        Shares need not sum to 1 because orders can be correlated on a finite
-        sample; this is a descriptive diagnostic, not an exact ANOVA.
+        This is a *descriptive, sample-based* diagnostic. Shares need not sum to
+        1 because, on a finite sample (or for the raw non-pure generator), the
+        per-order contributions can be correlated; it is not an exact ANOVA
+        decomposition. For an exact decomposition use a pure ground truth and
+        ``population_variance_by_order``.
         """
         X = self._check(X)
         contribs = self.order_contributions(X)
@@ -120,6 +124,47 @@ class GroundTruth:
         if total_var == 0.0:
             return {order: 0.0 for order in contribs}
         return {order: float(np.var(c)) / total_var for order, c in contribs.items()}
+
+    def population_variance_by_order(self) -> dict[int, float]:
+        """Exact population variance share per order, over the uniform product
+        space. Valid only for a PURE ground truth.
+
+        For pure (fully centered) components placed on distinct position
+        subsets, the components are pairwise orthogonal under the uniform
+        measure and each has zero mean, so the total variance is exactly the sum
+        of per-term variances E[f_T^2] = mean(table^2), and the per-order shares
+        form an exact decomposition. This is the only variance statement we call
+        exact (brief section 2).
+        """
+        if not self.pure:
+            raise ValueError(
+                "population_variance_by_order is exact only for a pure ground "
+                "truth (make_ground_truth(pure=True)); use variance_by_order for "
+                "the sample-based descriptive diagnostic"
+            )
+        var: dict[int, float] = {}
+        for term in self.terms:
+            var[term.order] = var.get(term.order, 0.0) + float(np.mean(term.table ** 2))
+        total = sum(var.values())
+        if total == 0.0:
+            return {order: 0.0 for order in sorted(var)}
+        return {order: v / total for order, v in sorted(var.items())}
+
+
+def _center_all_axes(table: np.ndarray) -> np.ndarray:
+    """Project a tensor onto the pure-interaction subspace.
+
+    Subtracting the mean along each axis in turn yields a tensor whose sum over
+    ANY single axis (with the others fixed) is zero. The per-axis centering
+    operators commute, so after centering every axis the zero-marginal property
+    holds simultaneously for all axes (ANOVA / Mobius pure-interaction
+    component). A pure order-k tensor therefore has no lower-order marginal
+    contribution.
+    """
+    t = np.array(table, dtype=np.float64)
+    for axis in range(t.ndim):
+        t = t - t.mean(axis=axis, keepdims=True)
+    return t
 
 
 def make_ground_truth(
@@ -129,6 +174,7 @@ def make_ground_truth(
     magnitudes: dict[int, float],
     seed: int,
     include_all_singletons: bool = True,
+    pure: bool = False,
 ) -> GroundTruth:
     """Build a seeded ground truth with the requested interaction orders.
 
@@ -136,7 +182,17 @@ def make_ground_truth(
     ``include_all_singletons`` is True, order 1 covers every position (an
     additive background) regardless of its count entry. For order >= 2, that
     many *distinct* position subsets are sampled without replacement.
-    magnitudes maps order -> standard deviation of that order's table entries.
+    magnitudes maps order -> standard deviation of that order's raw table.
+
+    pure=False (default, backward compatible): each term is a *raw* random
+    Gaussian table. Such a raw order-k table generally contains lower-order
+    components too (its marginals do not vanish), so "order k" there means
+    "a term indexed by k positions", not "a pure k-way interaction".
+
+    pure=True: each term is centered with ``_center_all_axes`` to a pure k-way
+    interaction with vanishing lower-order marginals. On distinct position
+    subsets these components are pairwise orthogonal under the uniform measure,
+    which is what makes ``population_variance_by_order`` an exact decomposition.
     """
     if n_positions < 1:
         raise ValueError("n_positions must be >= 1")
@@ -161,10 +217,13 @@ def make_ground_truth(
             subsets = _sample_distinct_subsets(n_positions, order, count, rng)
         for positions in subsets:
             table = rng.normal(0.0, mag, size=(n_states,) * order)
+            if pure:
+                table = _center_all_axes(table)
             terms.append(InteractionTerm(tuple(positions), table))
 
     return GroundTruth(
-        n_positions=n_positions, n_states=n_states, terms=tuple(terms), seed=seed
+        n_positions=n_positions, n_states=n_states, terms=tuple(terms),
+        seed=seed, pure=pure,
     )
 
 
@@ -174,6 +233,39 @@ def _sample_distinct_subsets(
     all_subsets = list(combinations(range(n_positions), order))
     chosen = rng.choice(len(all_subsets), size=count, replace=False)
     return [all_subsets[i] for i in sorted(chosen.tolist())]
+
+
+def discrete_interaction_contrast(
+    predict_one: "callable",
+    positions: tuple[int, ...],
+    base_sequence: np.ndarray,
+    state_pairs: list[tuple[int, int]],
+) -> float:
+    """The k-way mixed finite-difference contrast of a scalar sequence function.
+
+    For positions ``(p_1..p_k)`` and a (lo, hi) state pair per position, this is
+    the alternating sum over the 2^k corners::
+
+        sum_{b in {0,1}^k} (-1)^(k - sum b) f(seq with p_m set to pair_m[b_m])
+
+    holding all other positions at ``base_sequence``. If ``f`` has no genuine
+    k-way interaction among these positions (e.g. f is at most pairwise and
+    k=3), this contrast is exactly zero. A nonzero value is direct evidence of a
+    k-way interaction. ``predict_one`` maps a single (L,) int sequence to a
+    scalar.
+    """
+    from itertools import product
+
+    k = len(positions)
+    base = np.asarray(base_sequence).copy()
+    total = 0.0
+    for bits in product((0, 1), repeat=k):
+        seq = base.copy()
+        for pos, bit, pair in zip(positions, bits, state_pairs):
+            seq[pos] = pair[bit]
+        sign = -1.0 if (k - sum(bits)) % 2 else 1.0
+        total += sign * float(predict_one(seq))
+    return total
 
 
 # --------------------------------------------------------------------------- #
