@@ -8,3 +8,6 @@ data/checkpoints/
 
 # benchmark run checkpoints (duplicated in the final result JSON)
 *.runs.jsonl
+
+# generated visualization artifacts (HTML views are reproducible from scripts)
+outputs/
