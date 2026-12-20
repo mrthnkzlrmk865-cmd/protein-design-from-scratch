@@ -107,21 +107,45 @@ sequence and the chain's *observed* one-letter sequence, so it is robust to:
   a clear message) rather than silently mapping to the first chain. Automatic
   chain selection is allowed only when the structure has exactly one chain.
 - **Alignment ambiguity in repetitive regions** — the mapping comes from a
-  global (Needleman–Wunsch) alignment with deterministic tie-breaking, so it is
-  reproducible run-to-run. In a highly repetitive region, though, several
-  equal-scoring alignments can exist and the chosen one-to-one correspondence is
-  only *one* such alignment. Mismatches, unmapped positions, and uncovered
-  structure residues are reported so the correspondence is auditable, but the
-  package does not claim a unique biologically-correct alignment where the
-  sequence evidence is genuinely ambiguous. Prefer an explicit, trusted
+  global (Needleman–Wunsch) alignment with deterministic tie-breaking, so the
+  primary mapping is reproducible run-to-run. In a highly repetitive region,
+  though, several equal-scoring alignments can exist and the chosen one-to-one
+  correspondence is only *one* such alignment. **This is now exposed in the
+  API** rather than only documented — see below. Prefer an explicit, trusted
   numbering (as for the GB1 reference) when exactness matters.
 
 The result is a `MappingResult` with: `pairs` (sequence position → `ResidueId`),
 `unmapped`, `mismatches`, `structure_only` (observed residues not covered by the
 sequence), plus `coverage`/`n_mapped` and `residue_for_position()`.
 
-For 1PGB chain A the coverage is **56/56 (1.000)** with no unmapped or
-mismatched positions.
+**Ambiguity fields (phase 3.2).** The `pairs`/`unmapped`/`mismatches` above are
+the single *deterministic primary* mapping (unchanged, backward-compatible).
+Alongside them, `MappingResult` reports which positions are *not uniquely
+placed* across the set of equally optimal alignments:
+
+- `ambiguous_positions: list[int]` — 1-based positions that, across equally
+  optimal alignments, could align to more than one structure residue and/or to a
+  residue in some optimal alignments but to a gap (unmapped) in others.
+- `alternative_residues_by_position: dict[int, list[ResidueId]]` — for each
+  ambiguous position, the distinct structure residues it could be assigned to
+  under some optimal alignment.
+- `ambiguous_gap_positions: list[int]` — the subset of ambiguous positions that
+  could additionally be a gap (unmapped) in some optimal alignment (i.e. "mapped
+  in one optimal path, unmapped in another").
+- `n_ambiguous`, `is_ambiguous(position)` convenience accessors.
+
+Ambiguity is **distinct** from *unmapped* (a position with no residue in the
+primary mapping) and *mismatched* (a position mapped to a residue of a different
+type). It is computed by a forward/backward dynamic program over optimal
+alignment paths — an edge is flagged when the best prefix score, its own
+contribution, and the best suffix score sum to the global optimum — so it never
+enumerates the exponentially many complete alignments and never labels a mere
+deterministic tie-break as a unique mapping. These fields are surfaced in the
+high-level `visualize_structure` report (`mapping.ambiguous_positions`, …) and
+printed by the CLI.
+
+For 1PGB chain A the coverage is **56/56 (1.000)** with no unmapped, mismatched,
+or ambiguous positions.
 
 ---
 
@@ -150,13 +174,17 @@ core is untouched by this package.
 - First model only for multi-model files; altlocs collapsed deterministically to
   the highest-occupancy atom per atom name (the set of altloc identifiers is
   still recorded on the residue).
-- **mmCIF row-level author/label fallback.** For the atom identifier, component
-  (residue) name, chain identifier, and residue sequence number, each *row* uses
-  its `auth_*` value when present and valid, otherwise falls back to the
-  corresponding `label_*` value. Author numbering is preserved whenever it is
-  available. If a row supplies neither a valid author nor a valid label value
-  for a required field (both `.`/`?`/absent), that row is **skipped** (a
-  documented policy) — a residue number is never fabricated.
+- **mmCIF row-level, field-specific author/label fallback.** For the atom
+  identifier, component (residue) name, chain identifier, and residue sequence
+  number, each *row* uses its `auth_*` value when present and valid, otherwise
+  falls back to the corresponding `label_*` value. Validity is **field-typed**:
+  the residue sequence number requires an *integer*, so a non-empty but
+  non-numeric author value (e.g. `auth_seq_id="abc"`) does **not** block fallback
+  to a valid `label_seq_id`; the author number is still preferred whenever it is
+  a valid integer. The string fields (atom/component/chain) accept any non-empty,
+  non-`.`/`?` token. If a row supplies neither a valid author nor a valid label
+  value for a required field, that row is **skipped** (a documented policy) — a
+  residue number is never fabricated.
 - **Strict coordinate validation.** The mandatory X/Y/Z coordinates are parsed
   strictly: a blank, non-numeric, or non-finite (NaN/inf) coordinate is rejected
   with a `StructureParseError` naming the source and the atom/residue. A
@@ -164,7 +192,16 @@ core is untouched by this package.
   origin). Optional occupancy/B-factor default to `1.0`/`0.0` when blank; a
   non-blank but unparseable/non-finite value is rejected (explicit policy).
 - `structure_to_pdb(structure) -> str` — serialize the parser's selected atoms
-  to minimal PDB text (used by the viewer; see the altLoc policy in §5).
+  to minimal PDB text (used by the viewer; see the altLoc policy in §5). Every
+  field is **validated, never truncated or wrapped**: X/Y/Z must each format
+  (`%.3f`) within the 8-char coordinate field (≈ −999.999 … 9999.999); occupancy
+  and B-factor within their 6-char fields (`%.2f`); at most 99 999 atoms (the
+  5-char serial field, no wrap/duplication); an insertion code ≤ 1 char; an atom
+  name ≤ 4, a residue name ≤ 3, an element ≤ 2 chars; a chain ID exactly 1 char.
+  A value that cannot be written faithfully raises a `StructureParseError`
+  naming the atom/residue and the field. (The loader itself still parses
+  structures outside these PDB-field bounds, e.g. mmCIF numbering; only this
+  render path rejects what it cannot serialize.)
 - Data model: `Structure` → `Chain` → `Residue` → `Atom`, with
   `ResidueId(chain_id, seq_num, insertion_code)` (hashable; `str` form like
   `A/39`). `Chain.sequence_one_letter()`, `Chain.polymer_residues()`,
@@ -194,14 +231,18 @@ core is untouched by this package.
   given), highlighted residues, unmapped highlight positions, and the output
   path.
 
-**py3Dmol version / HTML API.** Minimum supported: **py3Dmol >= 2.0**
-(requirements pin `py3Dmol>=2.0,<4`); **tested with 3.0.0**. HTML export uses
-`view.write_html(file_object, fullpage=…)`, a documented public method; the
-package opens the file handle itself (via `with open(...)`), so the handle is
-closed deterministically. A runtime check
-(`py3dmol_viewer._ensure_write_html`) raises a clear `ViewerError` if the
-installed build lacks the `write_html` export API, so the dependency
-declaration never promises an API the code cannot use.
+**py3Dmol version / HTML API.** Minimum supported = the lowest version actually
+verified here: **py3Dmol >= 3.0.0** (requirements pin `py3Dmol>=3.0.0,<4`);
+**tested with 3.0.0**. We do not claim compatibility with untested 2.x builds.
+HTML export uses `view.write_html(file_object, fullpage=…)`, a documented public
+method; the package opens the file handle itself (via `with open(...)`), so the
+handle is closed deterministically. Compatibility is checked at runtime
+(`py3dmol_viewer._ensure_write_html`): it verifies `write_html` exists and is
+**callable**, then runs a cached **real-export smoke test**
+(`_smoke_test_write_html`) that actually calls
+`write_html(file_object, fullpage=True)` on a throwaway view. A missing,
+non-callable, or signature-incompatible export API is converted to a clear
+`ViewerError` — a bare `hasattr` check is not treated as proof of compatibility.
 
 **Offline behavior (tested).** The exported HTML embeds the molecular model
 inline, **but loads the 3Dmol.js library from a CDN**
@@ -275,6 +316,15 @@ numbering, missing residues, insertion codes, mismatches), alternate-location
 handling, residue highlighting (including invalid chain/residue requests),
 viewer HTML generation, determinism, and CLI constant provenance.
 
+Phase 3.2 added regression tests for: field-specific mmCIF author/label fallback
+(non-numeric author sequence number → valid label); strict serializer field
+widths (coordinate/occupancy/B-factor overflow, serial overflow, insertion-code
+and atom/residue-name lengths, and a GB1 round-trip proving meaning is
+unchanged); the alignment-ambiguity API (unique identity, repeat-rich multiple
+optima, indel-near-repeat, different-residue and mapped-or-unmapped positions,
+deterministic primary mapping, report/CLI exposure); and the py3Dmol callable +
+real-export smoke check.
+
 Phase 3.1 added regression tests for: single-chain auto-mapping vs multi-chain
 mapping requiring an explicit chain (and an explicitly missing chain); mmCIF
 row-level author/label fallback and malformed-row skipping; strict coordinate
@@ -308,7 +358,9 @@ text only; it does not fetch the CDN.)
 - Exported HTML needs an internet connection to load 3Dmol.js from a CDN (see
   §5); it is not fully offline.
 - Global-alignment mapping can be genuinely ambiguous in highly repetitive
-  regions (see §4); the reported one-to-one mapping is deterministic but not a
-  claim of unique biological correctness there.
+  regions; the reported primary one-to-one mapping is deterministic but not a
+  claim of unique biological correctness there. The ambiguity is now surfaced
+  explicitly via the `MappingResult` ambiguity fields and the report/CLI (§4),
+  rather than only documented.
 - As stated at the top: a rendered structure is **not** evidence of folding,
   stability, binding, or function.

@@ -43,20 +43,65 @@ from .structure_loader import (
 from .residue_mapping import MappingResult, map_sequence_to_structure
 
 # The viewer depends on py3Dmol's ``view.write_html(file_object, fullpage=...)``
-# method for HTML export. This is the version-tested value used in the docs and
-# the runtime capability check below.
+# export API. Only versions at or above the pinned minimum are claimed to work;
+# the minimum equals the lowest version actually verified here (via a real
+# export smoke test), rather than an untested lower bound.
 TESTED_PY3DMOL_VERSION = "3.0.0"
+MIN_PY3DMOL_VERSION = "3.0.0"
+
+# Cache for the one-time real-export smoke test (None = not yet run).
+_WRITE_HTML_VERIFIED: bool = False
+
+
+def _smoke_test_write_html() -> None:
+    """Prove, once, that the installed py3Dmol actually supports the required
+    ``write_html(file_object, fullpage=...)`` calling convention.
+
+    A plain ``hasattr`` check only proves the attribute exists, not that it
+    accepts a file object and the ``fullpage`` keyword. This performs a real
+    minimal export to an in-memory buffer and converts any failure into a clear
+    ``ViewerError``. The result is cached so the probe runs at most once.
+    """
+    global _WRITE_HTML_VERIFIED
+    if _WRITE_HTML_VERIFIED:
+        return
+    import io
+    try:
+        probe = py3Dmol.view(width=10, height=10)
+        buf = io.StringIO()
+        probe.write_html(buf, fullpage=True)  # the exact signature we rely on
+        if not buf.getvalue():
+            raise ValueError("write_html produced no output")
+    except ViewerError:
+        raise
+    except Exception as exc:  # unsupported signature / broken export
+        installed = getattr(py3Dmol, "__version__", "unknown")
+        raise ViewerError(
+            f"the installed py3Dmol (version {installed}) does not support the "
+            "required write_html(file_object, fullpage=...) export convention: "
+            f"{exc}; install py3Dmol>={MIN_PY3DMOL_VERSION} (tested with "
+            f"{TESTED_PY3DMOL_VERSION})"
+        ) from exc
+    _WRITE_HTML_VERIFIED = True
 
 
 def _ensure_write_html(view: "py3Dmol.view") -> None:
-    """Fail clearly if the installed py3Dmol lacks the HTML-export API."""
-    if not hasattr(view, "write_html"):
+    """Fail clearly if the installed py3Dmol lacks a usable HTML-export API.
+
+    Verifies that ``write_html`` exists and is callable on this view, then runs a
+    cached real-export smoke test confirming the file-object/``fullpage``
+    signature actually works.
+    """
+    fn = getattr(view, "write_html", None)
+    if not callable(fn):
         installed = getattr(py3Dmol, "__version__", "unknown")
         raise ViewerError(
-            "the installed py3Dmol (version "
-            f"{installed}) does not provide the required 'write_html' export "
-            f"API; install py3Dmol>=2.0 (tested with {TESTED_PY3DMOL_VERSION})"
+            f"the installed py3Dmol (version {installed}) does not provide a "
+            f"callable 'write_html' export API; install "
+            f"py3Dmol>={MIN_PY3DMOL_VERSION} (tested with "
+            f"{TESTED_PY3DMOL_VERSION})"
         )
+    _smoke_test_write_html()
 
 # A readable, colorblind-friendly-ish qualitative palette for per-chain coloring.
 _CHAIN_PALETTE = [
@@ -295,6 +340,16 @@ def visualize_structure(
             "unmapped": mapping.unmapped,
             "mismatches": mapping.mismatches,
             "n_structure_uncovered": len(mapping.structure_only),
+            # Alignment ambiguity (phase 3.2): positions not uniquely placed
+            # across equally optimal alignments. Distinct from unmapped and
+            # mismatched.
+            "ambiguous_positions": mapping.ambiguous_positions,
+            "n_ambiguous": mapping.n_ambiguous,
+            "ambiguous_gap_positions": mapping.ambiguous_gap_positions,
+            "alternative_residues_by_position": {
+                p: [str(r) for r in residues]
+                for p, residues in mapping.alternative_residues_by_position.items()
+            },
         }
 
     if highlight_positions:
