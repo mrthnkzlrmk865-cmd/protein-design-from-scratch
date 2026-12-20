@@ -720,6 +720,61 @@ class TestSerializerFieldWidths(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# Non-finite numeric serialization guard (phase 3.2.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestSerializerNonFinite(unittest.TestCase):
+    """NaN / +inf / -inf must be rejected at the serializer boundary for every
+    numeric field, even though Python formats them as short strings that would
+    otherwise fit a PDB field width. Exercised via direct object construction,
+    since the file parsers already reject non-finite input."""
+
+    _NONFINITE = {
+        "NaN": float("nan"),
+        "+inf": float("inf"),
+        "-inf": float("-inf"),
+    }
+
+    def _assert_all_rejected(self, kwarg: str, field_label: str):
+        for name, val in self._NONFINITE.items():
+            s = _one_atom_structure(**{kwarg: val})
+            result = None
+            with self.assertRaises(StructureParseError) as ctx:
+                result = structure_to_pdb(s)
+            msg = str(ctx.exception)
+            self.assertIn(field_label, msg,
+                          f"{name} on {kwarg}: message should name the field")
+            self.assertIn("finite", msg.lower(),
+                          f"{name} on {kwarg}: message should flag non-finite")
+            self.assertIsNone(result)  # no (invalid) PDB text produced
+
+    def test_x_coordinate_nonfinite_rejected(self):
+        self._assert_all_rejected("x", "X coordinate")
+
+    def test_y_coordinate_nonfinite_rejected(self):
+        self._assert_all_rejected("y", "Y coordinate")
+
+    def test_z_coordinate_nonfinite_rejected(self):
+        self._assert_all_rejected("z", "Z coordinate")
+
+    def test_occupancy_nonfinite_rejected(self):
+        self._assert_all_rejected("occ", "occupancy")
+
+    def test_bfactor_nonfinite_rejected(self):
+        self._assert_all_rejected("b", "B-factor")
+
+    def test_mutated_atom_after_construction_is_caught(self):
+        # a Structure parsed cleanly, then mutated to hold inf, must still be
+        # rejected by the serializer (the boundary is the serializer, not only
+        # the parser).
+        s = _one_atom_structure()
+        s.chains["A"].residues[0].atoms[0].z = float("inf")
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(s)
+
+
+# --------------------------------------------------------------------------- #
 # Alignment ambiguity exposed in the API (phase 3.2)
 # --------------------------------------------------------------------------- #
 

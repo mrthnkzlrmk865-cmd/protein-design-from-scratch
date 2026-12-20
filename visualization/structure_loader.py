@@ -517,8 +517,18 @@ def _fmt_fixed(value: float, spec: str, width: int, field: str,
     """Format ``value`` with ``spec`` and require it to fit ``width`` columns.
 
     Raises ``StructureParseError`` (naming the field and atom/residue) instead of
-    truncating, so a value is never silently altered to fit a PDB field.
+    truncating, so a value is never silently altered to fit a PDB field. A
+    non-finite value (NaN / +inf / -inf) is rejected up front: Python formats
+    these as "nan"/"inf"/"-inf", some of which fit a PDB field width, so the
+    width check alone would let an invalid number through. This is the single
+    shared boundary for every serialized numeric field (X/Y/Z, occupancy,
+    B-factor), so the guard applies to all of them consistently.
     """
+    if not math.isfinite(value):
+        raise StructureParseError(
+            f"cannot render {field} {value!r} for {context}: value is not finite "
+            f"(NaN/inf are not valid PDB numeric fields)"
+        )
     s = format(value, spec)
     if len(s) > width:
         raise StructureParseError(

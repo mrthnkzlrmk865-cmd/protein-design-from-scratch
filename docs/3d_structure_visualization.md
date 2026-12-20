@@ -199,7 +199,11 @@ core is untouched by this package.
   5-char serial field, no wrap/duplication); an insertion code ≤ 1 char; an atom
   name ≤ 4, a residue name ≤ 3, an element ≤ 2 chars; a chain ID exactly 1 char.
   A value that cannot be written faithfully raises a `StructureParseError`
-  naming the atom/residue and the field. (The loader itself still parses
+  naming the atom/residue and the field. In addition, every serialized numeric
+  field (X/Y/Z, occupancy, B-factor) is checked at the shared formatting
+  boundary and a **non-finite** value (NaN / +inf / −inf) is rejected before
+  formatting — Python renders these as short strings (`"nan"`, `"inf"`) that
+  could otherwise slip through the width check. (The loader itself still parses
   structures outside these PDB-field bounds, e.g. mmCIF numbering; only this
   render path rejects what it cannot serialize.)
 - Data model: `Structure` → `Chain` → `Residue` → `Atom`, with
