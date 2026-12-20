@@ -131,6 +131,7 @@ docs/
   math_derivation.md              Potts/PLM math, derived by hand
   robust_annealing_review.md      annealing engine review + investigations
   synthetic_epistasis_benchmark.md benchmark design, A/B/C/D results, mechanism
+  audit_and_deliverables.md       audit, commit log, reproducibility, next phase
 
 data/                  real MSAs, real PDB structures, real experimental data
 ```
