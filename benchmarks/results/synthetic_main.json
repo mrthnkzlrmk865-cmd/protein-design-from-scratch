@@ -1,0 +1,2037 @@
+{
+  "generated_utc": "2026-12-20T11:37:24.065588+00:00",
+  "config": {
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "n_positions": 6,
+    "n_states": 4,
+    "n_samples": 2000,
+    "splits": [
+      "interpolation",
+      "extrapolation"
+    ],
+    "train": {
+      "lr": 0.03,
+      "max_epochs": 400,
+      "patience": 40
+    }
+  },
+  "conditions": {
+    "pairwise_only": {
+      "order_counts": {
+        "1": 6,
+        "2": 4
+      },
+      "magnitudes": {
+        "1": 1.0,
+        "2": 0.9
+      },
+      "gnn": {
+        "hidden": 16,
+        "layers": 3,
+        "top_k": 4
+      },
+      "mlp": {
+        "hidden": 128,
+        "depth": 2
+      }
+    },
+    "third_order": {
+      "order_counts": {
+        "1": 6,
+        "2": 4,
+        "3": 3
+      },
+      "magnitudes": {
+        "1": 1.0,
+        "2": 0.8,
+        "3": 1.2
+      },
+      "gnn": {
+        "hidden": 16,
+        "layers": 3,
+        "top_k": 4
+      },
+      "mlp": {
+        "hidden": 128,
+        "depth": 2
+      }
+    },
+    "fourth_order": {
+      "order_counts": {
+        "1": 6,
+        "2": 4,
+        "4": 2
+      },
+      "magnitudes": {
+        "1": 1.0,
+        "2": 0.8,
+        "4": 1.2
+      },
+      "gnn": {
+        "hidden": 16,
+        "layers": 3,
+        "top_k": 4
+      },
+      "mlp": {
+        "hidden": 128,
+        "depth": 2
+      }
+    },
+    "mixed_orders": {
+      "order_counts": {
+        "1": 6,
+        "2": 4,
+        "3": 3,
+        "4": 1
+      },
+      "magnitudes": {
+        "1": 1.0,
+        "2": 0.8,
+        "3": 1.0,
+        "4": 1.0
+      },
+      "gnn": {
+        "hidden": 16,
+        "layers": 3,
+        "top_k": 4
+      },
+      "mlp": {
+        "hidden": 128,
+        "depth": 2
+      }
+    }
+  },
+  "runs": [
+    {
+      "condition": "pairwise_only",
+      "split_kind": "interpolation",
+      "seed": 0,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.38428442890262676,
+        "2": 0.7198073640975561
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9999999999857316,
+          "spearman": 1.0,
+          "rmse": 1.2890994665792668e-05,
+          "mae": 9.974848199055288e-06
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9999990876412961,
+          "spearman": 0.9999945624660154,
+          "rmse": 0.0031478949644752723,
+          "mae": 0.0025058941189053004
+        },
+        "C:mlp": {
+          "pearson": 0.9998352495719516,
+          "spearman": 0.9997907486921793,
+          "rmse": 0.042273718958635804,
+          "mae": 0.031235370040610812
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9995656257363689,
+          "spearman": 0.999480434252714,
+          "rmse": 0.06909998310653133,
+          "mae": 0.0530499777475473
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "interpolation",
+      "seed": 1,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.3669815130140477,
+        "2": 0.4848709183638595
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9999999999307663,
+          "spearman": 0.9999998124988281,
+          "rmse": 2.6167869543828687e-05,
+          "mae": 2.053448377495593e-05
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9999999999153986,
+          "spearman": 0.9999998124988281,
+          "rmse": 2.8742005991238854e-05,
+          "mae": 2.2843618156345723e-05
+        },
+        "C:mlp": {
+          "pearson": 0.9994035957214038,
+          "spearman": 0.9993156207226295,
+          "rmse": 0.07578334464306294,
+          "mae": 0.05928625634618476
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9997375631745556,
+          "spearman": 0.99966231038944,
+          "rmse": 0.05023978255871377,
+          "mae": 0.03919769023679592
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "interpolation",
+      "seed": 2,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.3750518775548635,
+        "2": 0.52060843171002
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.999999999965368,
+          "spearman": 1.0,
+          "rmse": 2.1878871230093887e-05,
+          "mae": 1.7247228577636846e-05
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9999999999012648,
+          "spearman": 1.0,
+          "rmse": 3.742315394864746e-05,
+          "mae": 2.9380209929762772e-05
+        },
+        "C:mlp": {
+          "pearson": 0.999676076528367,
+          "spearman": 0.9996008100050625,
+          "rmse": 0.0668124279016567,
+          "mae": 0.04952793272208398
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9996016111621315,
+          "spearman": 0.9995846849042807,
+          "rmse": 0.07528786572630522,
+          "mae": 0.05831018930415253
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "interpolation",
+      "seed": 3,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.6252783019603304,
+        "2": 0.3228528762805071
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.999999999962942,
+          "spearman": 1.0,
+          "rmse": 2.877709229390553e-05,
+          "mae": 2.1757984544552786e-05
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9990452630733736,
+          "spearman": 0.9987576172351077,
+          "rmse": 0.17418468493280226,
+          "mae": 0.14840731205851287
+        },
+        "C:mlp": {
+          "pearson": 0.9997206027999687,
+          "spearman": 0.9996369977312358,
+          "rmse": 0.07997225737786523,
+          "mae": 0.061627932994205235
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9997192175038471,
+          "spearman": 0.9996328727054544,
+          "rmse": 0.07916031831092948,
+          "mae": 0.061214869518853264
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "interpolation",
+      "seed": 4,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.5843953711978556,
+        "2": 0.3017663806761863
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9999999999816639,
+          "spearman": 1.0,
+          "rmse": 2.007259157697347e-05,
+          "mae": 1.5908017803190655e-05
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9978383227865921,
+          "spearman": 0.997104981906137,
+          "rmse": 0.21203581645217126,
+          "mae": 0.1604379738490383
+        },
+        "C:mlp": {
+          "pearson": 0.9998175924844508,
+          "spearman": 0.9997740610878818,
+          "rmse": 0.06146474180786281,
+          "mae": 0.04584698460335801
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9998116021364604,
+          "spearman": 0.9997729360808505,
+          "rmse": 0.06070534906996483,
+          "mae": 0.04736867651272961
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "extrapolation",
+      "seed": 0,
+      "held_positions": [
+        0,
+        4
+      ],
+      "variance_by_order": {
+        "1": 0.3732939410166806,
+        "2": 0.6322440809843091
+      },
+      "n_train": 1156,
+      "n_val": 204,
+      "n_test": 640,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9087242156169488,
+          "spearman": 0.8957721301809819,
+          "rmse": 1.052995070656186,
+          "mae": 0.7700393128553685
+        },
+        "B:potts+gnn": {
+          "pearson": 0.909290581347923,
+          "spearman": 0.8964971380545362,
+          "rmse": 1.0484913152054998,
+          "mae": 0.7602353745732386
+        },
+        "C:mlp": {
+          "pearson": 0.9240923785957412,
+          "spearman": 0.9151066042641706,
+          "rmse": 1.0428221820332357,
+          "mae": 0.9319828560979669
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9237162973274848,
+          "spearman": 0.9163132722491998,
+          "rmse": 1.070553314479241,
+          "mae": 0.8990280057474361
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "extrapolation",
+      "seed": 1,
+      "held_positions": [
+        0,
+        2
+      ],
+      "variance_by_order": {
+        "1": 0.40430336145546486,
+        "2": 0.38526208546631935
+      },
+      "n_train": 1171,
+      "n_val": 207,
+      "n_test": 622,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9902136342542818,
+          "spearman": 0.9891605106765871,
+          "rmse": 0.35966825920684947,
+          "mae": 0.32507823035261
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9897894809238653,
+          "spearman": 0.9887169457821828,
+          "rmse": 0.36746963917010833,
+          "mae": 0.33361074902329163
+        },
+        "C:mlp": {
+          "pearson": 0.9412310840900371,
+          "spearman": 0.9239123889769412,
+          "rmse": 0.8405110384143067,
+          "mae": 0.7544526247389293
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9542121878650495,
+          "spearman": 0.944995060821374,
+          "rmse": 0.7441528134694235,
+          "mae": 0.6965778891762477
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "extrapolation",
+      "seed": 2,
+      "held_positions": [
+        0,
+        5
+      ],
+      "variance_by_order": {
+        "1": 0.4224011218195973,
+        "2": 0.3202462997262199
+      },
+      "n_train": 1163,
+      "n_val": 205,
+      "n_test": 632,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.7863379674516888,
+          "spearman": 0.7531642717404666,
+          "rmse": 1.4341922242323553,
+          "mae": 1.0859890197233355
+        },
+        "B:potts+gnn": {
+          "pearson": 0.7567206051093637,
+          "spearman": 0.7188720362033626,
+          "rmse": 1.5238588203944965,
+          "mae": 1.168647650567265
+        },
+        "C:mlp": {
+          "pearson": 0.7557966546287392,
+          "spearman": 0.7218426662739482,
+          "rmse": 1.8492822638610125,
+          "mae": 1.2900524146038295
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.7479647780225223,
+          "spearman": 0.7132240788983678,
+          "rmse": 1.636459803354456,
+          "mae": 1.148764296544589
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "extrapolation",
+      "seed": 3,
+      "held_positions": [
+        0,
+        1
+      ],
+      "variance_by_order": {
+        "1": 0.42800831869860845,
+        "2": 0.37829844403969987
+      },
+      "n_train": 1164,
+      "n_val": 206,
+      "n_test": 630,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9298776275962516,
+          "spearman": 0.9176911386476037,
+          "rmse": 1.32467382131119,
+          "mae": 1.1154083573743436
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9298778599699746,
+          "spearman": 0.917693202264844,
+          "rmse": 1.3246764819504584,
+          "mae": 1.1154096915013232
+        },
+        "C:mlp": {
+          "pearson": 0.975582700661614,
+          "spearman": 0.9716493544777315,
+          "rmse": 0.9708380293599421,
+          "mae": 0.8640448000838216
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9713156250079783,
+          "spearman": 0.967202931200321,
+          "rmse": 0.9661677740791561,
+          "mae": 0.8782566844493727
+        }
+      }
+    },
+    {
+      "condition": "pairwise_only",
+      "split_kind": "extrapolation",
+      "seed": 4,
+      "held_positions": [
+        1,
+        3
+      ],
+      "variance_by_order": {
+        "1": 0.4611774212303225,
+        "2": 0.2787164854597024
+      },
+      "n_train": 1193,
+      "n_val": 210,
+      "n_test": 597,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9295036271230523,
+          "spearman": 0.9155903871222513,
+          "rmse": 1.3678117733080635,
+          "mae": 1.1683374178708525
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9138159095861256,
+          "spearman": 0.8986981099748027,
+          "rmse": 1.4090328616698444,
+          "mae": 1.233601897049789
+        },
+        "C:mlp": {
+          "pearson": 0.9281536536858264,
+          "spearman": 0.9168768129665409,
+          "rmse": 1.439264793802949,
+          "mae": 1.2323570256237943
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9392872916703953,
+          "spearman": 0.9262368158270196,
+          "rmse": 1.3196457639047887,
+          "mae": 1.0713005407844503
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "interpolation",
+      "seed": 0,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.19970644659955233,
+        "2": 0.2955633208608377,
+        "3": 0.48644763480520686
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8928659107056298,
+          "spearman": 0.8862756642229014,
+          "rmse": 1.4573701319543457,
+          "mae": 1.1692030612142068
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8929199638628446,
+          "spearman": 0.8865246657791611,
+          "rmse": 1.4572347719599066,
+          "mae": 1.1694227949081566
+        },
+        "C:mlp": {
+          "pearson": 0.9946616684396701,
+          "spearman": 0.99428627678923,
+          "rmse": 0.3339377810094436,
+          "mae": 0.2624236861310291
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9946673442983971,
+          "spearman": 0.993524459527872,
+          "rmse": 0.3332679200492484,
+          "mae": 0.2631857067509707
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "interpolation",
+      "seed": 1,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.17616377832619495,
+        "2": 0.18390499338841543,
+        "3": 0.46374007255657623
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8738454274085409,
+          "spearman": 0.8697916861980387,
+          "rmse": 1.5213186878284917,
+          "mae": 1.2195033439616727
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8643931519327074,
+          "spearman": 0.8605141282133013,
+          "rmse": 1.5737886558722816,
+          "mae": 1.2428794319281664
+        },
+        "C:mlp": {
+          "pearson": 0.9951859280545442,
+          "spearman": 0.9949790936193351,
+          "rmse": 0.3087998138546584,
+          "mae": 0.24348871353483306
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9919074579931015,
+          "spearman": 0.9915208220051376,
+          "rmse": 0.39751167844757934,
+          "mae": 0.2952019557656098
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "interpolation",
+      "seed": 2,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.2302889319968166,
+        "2": 0.25257355350655913,
+        "3": 0.38395580280090547
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8928952553219711,
+          "spearman": 0.8862241014006338,
+          "rmse": 1.5142864834711043,
+          "mae": 1.1830991739724825
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8952733905496292,
+          "spearman": 0.8884315526972043,
+          "rmse": 1.492381479523016,
+          "mae": 1.1598637547434207
+        },
+        "C:mlp": {
+          "pearson": 0.9938115550200239,
+          "spearman": 0.9911394446215289,
+          "rmse": 0.3705039715087602,
+          "mae": 0.28806259653924826
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9960124190071058,
+          "spearman": 0.9947662797892487,
+          "rmse": 0.29818342144102833,
+          "mae": 0.23713499698206653
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "interpolation",
+      "seed": 3,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.3889684764898127,
+        "2": 0.15868674886327794,
+        "3": 0.22130660853915013
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9362077165176538,
+          "spearman": 0.9273684210526316,
+          "rmse": 1.4815028390229505,
+          "mae": 1.198099579122231
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9335895031067991,
+          "spearman": 0.9241882136763355,
+          "rmse": 1.509319910120899,
+          "mae": 1.2187145360423737
+        },
+        "C:mlp": {
+          "pearson": 0.9988742933415697,
+          "spearman": 0.9985731160819755,
+          "rmse": 0.19994323328288097,
+          "mae": 0.1512579443290972
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9982315602066848,
+          "spearman": 0.9977452984081151,
+          "rmse": 0.2526660658972178,
+          "mae": 0.19060434920623337
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "interpolation",
+      "seed": 4,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.4090156588604695,
+        "2": 0.16687795795536703,
+        "3": 0.2940431129863703
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9350168254384144,
+          "spearman": 0.9286901168132301,
+          "rmse": 1.3271609489193779,
+          "mae": 1.0585689113131955
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9350889457281388,
+          "spearman": 0.9290390564941031,
+          "rmse": 1.3336240440034637,
+          "mae": 1.0671799943194307
+        },
+        "C:mlp": {
+          "pearson": 0.9980261752266907,
+          "spearman": 0.997651360321002,
+          "rmse": 0.23593086924236892,
+          "mae": 0.1667440986819769
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9983846383739737,
+          "spearman": 0.9981238632741455,
+          "rmse": 0.21313307982771107,
+          "mae": 0.16224604821655744
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "extrapolation",
+      "seed": 0,
+      "held_positions": [
+        0,
+        1,
+        3
+      ],
+      "variance_by_order": {
+        "1": 0.22529113503921316,
+        "2": 0.28849143346274125,
+        "3": 0.5245160076185538
+      },
+      "n_train": 1203,
+      "n_val": 212,
+      "n_test": 585,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.6858861869397694,
+          "spearman": 0.6778204348988397,
+          "rmse": 2.6577586029391504,
+          "mae": 2.080113796589199
+        },
+        "B:potts+gnn": {
+          "pearson": 0.6944921069046934,
+          "spearman": 0.686075756649416,
+          "rmse": 2.5988309968355283,
+          "mae": 2.0268852811506455
+        },
+        "C:mlp": {
+          "pearson": 0.8293125830996102,
+          "spearman": 0.8162875477569946,
+          "rmse": 1.9273182031081515,
+          "mae": 1.5227643711711385
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8152022623694632,
+          "spearman": 0.8050562174901789,
+          "rmse": 2.0595300387125364,
+          "mae": 1.6267905017352828
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "extrapolation",
+      "seed": 1,
+      "held_positions": [
+        0,
+        1,
+        2
+      ],
+      "variance_by_order": {
+        "1": 0.2080053825870967,
+        "2": 0.20608298224176758,
+        "3": 0.5368691590376433
+      },
+      "n_train": 1222,
+      "n_val": 216,
+      "n_test": 562,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.6316405293124407,
+          "spearman": 0.638899131864053,
+          "rmse": 2.4945310009280903,
+          "mae": 1.9904466580678821
+        },
+        "B:potts+gnn": {
+          "pearson": 0.6241139195338484,
+          "spearman": 0.6328006922399607,
+          "rmse": 2.5110338592666164,
+          "mae": 2.0276343648473434
+        },
+        "C:mlp": {
+          "pearson": 0.730633190457869,
+          "spearman": 0.7283013589694768,
+          "rmse": 2.189770996909998,
+          "mae": 1.7755045984950732
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.6736118109266704,
+          "spearman": 0.6702818801038847,
+          "rmse": 2.4543599139027608,
+          "mae": 1.9747984112808556
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "extrapolation",
+      "seed": 2,
+      "held_positions": [
+        0,
+        3,
+        4
+      ],
+      "variance_by_order": {
+        "1": 0.30074919853616616,
+        "2": 0.28592804605674504,
+        "3": 0.5524236813325321
+      },
+      "n_train": 1203,
+      "n_val": 212,
+      "n_test": 585,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.5879929158706569,
+          "spearman": 0.5807120482491,
+          "rmse": 2.9456040624622624,
+          "mae": 2.367567604175573
+        },
+        "B:potts+gnn": {
+          "pearson": 0.5874982002920359,
+          "spearman": 0.579940863444066,
+          "rmse": 2.943844501015545,
+          "mae": 2.365832721328852
+        },
+        "C:mlp": {
+          "pearson": 0.6854878821084641,
+          "spearman": 0.6712563131540176,
+          "rmse": 2.543113009384329,
+          "mae": 1.978412109583713
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.709961757322637,
+          "spearman": 0.7011925612374441,
+          "rmse": 2.4558772153262898,
+          "mae": 1.922266864052359
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "extrapolation",
+      "seed": 3,
+      "held_positions": [
+        0,
+        1,
+        3
+      ],
+      "variance_by_order": {
+        "1": 0.4803090881938706,
+        "2": 0.19906304626181812,
+        "3": 0.27497677094551665
+      },
+      "n_train": 1198,
+      "n_val": 212,
+      "n_test": 590,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.770468334230111,
+          "spearman": 0.7599533855579075,
+          "rmse": 2.5652511182841957,
+          "mae": 2.158210361124823
+        },
+        "B:potts+gnn": {
+          "pearson": 0.7734311339799546,
+          "spearman": 0.7610695496181902,
+          "rmse": 2.550260249123223,
+          "mae": 2.137081332387485
+        },
+        "C:mlp": {
+          "pearson": 0.8457234151593525,
+          "spearman": 0.8327383486901082,
+          "rmse": 2.2119413874553233,
+          "mae": 1.910176273526463
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.806640758220905,
+          "spearman": 0.7833494767049759,
+          "rmse": 2.4531243549228763,
+          "mae": 2.140916085503614
+        }
+      }
+    },
+    {
+      "condition": "third_order",
+      "split_kind": "extrapolation",
+      "seed": 4,
+      "held_positions": [
+        1,
+        2,
+        3
+      ],
+      "variance_by_order": {
+        "1": 0.5408071058783366,
+        "2": 0.16820403487859645,
+        "3": 0.27304972543797223
+      },
+      "n_train": 1214,
+      "n_val": 214,
+      "n_test": 572,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8722022322918866,
+          "spearman": 0.8644092357885557,
+          "rmse": 1.9143371539359084,
+          "mae": 1.5049162410508106
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8749057398647382,
+          "spearman": 0.8669674371620989,
+          "rmse": 1.8784441556492486,
+          "mae": 1.475478191909381
+        },
+        "C:mlp": {
+          "pearson": 0.952033794504711,
+          "spearman": 0.9478705155253142,
+          "rmse": 1.3173674259253931,
+          "mae": 1.0164217595282707
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9334826761877714,
+          "spearman": 0.9234092577817649,
+          "rmse": 1.6199367341859752,
+          "mae": 1.1939713385901887
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "interpolation",
+      "seed": 0,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.25220430589669957,
+        "2": 0.3732595690098177,
+        "4": 0.35165869228257995
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8235214755930071,
+          "spearman": 0.8290617441359008,
+          "rmse": 1.6338484293044926,
+          "mae": 1.2833340674385325
+        },
+        "B:potts+gnn": {
+          "pearson": 0.82706747749156,
+          "spearman": 0.8310944443402771,
+          "rmse": 1.6156872126084356,
+          "mae": 1.2731878010761761
+        },
+        "C:mlp": {
+          "pearson": 0.8771911410865199,
+          "spearman": 0.8776924230776443,
+          "rmse": 1.412573482574558,
+          "mae": 1.094378507157755
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8923309425973555,
+          "spearman": 0.8841345883411771,
+          "rmse": 1.3221143057489255,
+          "mae": 1.0403288567111455
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "interpolation",
+      "seed": 1,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.21613319178833218,
+        "2": 0.22563079416502252,
+        "4": 0.36579540513916337
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8182261395433374,
+          "spearman": 0.8215538222113888,
+          "rmse": 1.6224989433996788,
+          "mae": 1.2547413654691926
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8125655693103886,
+          "spearman": 0.816931168319802,
+          "rmse": 1.65721709688766,
+          "mae": 1.2843355170269188
+        },
+        "C:mlp": {
+          "pearson": 0.9094140489176245,
+          "spearman": 0.9127877674235464,
+          "rmse": 1.1758450435031158,
+          "mae": 0.9142559660552911
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.903625708802187,
+          "spearman": 0.9030152063450396,
+          "rmse": 1.2087357032585841,
+          "mae": 0.9328407748850742
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "interpolation",
+      "seed": 2,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.3069533364004083,
+        "2": 0.33665662636542637,
+        "4": 0.3978776229139457
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8141547714900051,
+          "spearman": 0.8007591922449515,
+          "rmse": 1.690461896091231,
+          "mae": 1.3677926065545989
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8134643799927814,
+          "spearman": 0.8021770761067256,
+          "rmse": 1.6952916760316308,
+          "mae": 1.3670059162146806
+        },
+        "C:mlp": {
+          "pearson": 0.9168484937266403,
+          "spearman": 0.9043267770423565,
+          "rmse": 1.1789552266422312,
+          "mae": 0.9236695605679809
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9073349805924055,
+          "spearman": 0.8951759698498115,
+          "rmse": 1.230440286770873,
+          "mae": 0.9745607077269937
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "interpolation",
+      "seed": 3,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.5947700990165214,
+        "2": 0.2426472555970577,
+        "4": 0.2557689455228789
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8801069170279914,
+          "spearman": 0.8720705754410965,
+          "rmse": 1.6325464940297987,
+          "mae": 1.2909979412259116
+        },
+        "B:potts+gnn": {
+          "pearson": 0.874532095398833,
+          "spearman": 0.8710918193238708,
+          "rmse": 1.6696135802967322,
+          "mae": 1.3240348722460589
+        },
+        "C:mlp": {
+          "pearson": 0.958838219485795,
+          "spearman": 0.9534970843567773,
+          "rmse": 0.9748169134655256,
+          "mae": 0.6742701718521522
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9604984143395945,
+          "spearman": 0.9560823505146907,
+          "rmse": 0.9510612067891088,
+          "mae": 0.6814100632407037
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "interpolation",
+      "seed": 4,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.45133056305998115,
+        "2": 0.18414239429397772,
+        "4": 0.2219026263208241
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8846526444969972,
+          "spearman": 0.8803271895449346,
+          "rmse": 1.6652006727991089,
+          "mae": 1.3106120082927009
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8833382702299986,
+          "spearman": 0.8805026906418165,
+          "rmse": 1.6784904083761985,
+          "mae": 1.320573069553184
+        },
+        "C:mlp": {
+          "pearson": 0.949256646149537,
+          "spearman": 0.9457977237357733,
+          "rmse": 1.137071644372377,
+          "mae": 0.8962587618565315
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9369166905622383,
+          "spearman": 0.9360011625072656,
+          "rmse": 1.2590451060791539,
+          "mae": 0.9740676012077949
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "extrapolation",
+      "seed": 0,
+      "held_positions": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "variance_by_order": {
+        "1": 0.2586718576052887,
+        "2": 0.3185108658187438,
+        "4": 0.3512657618770166
+      },
+      "n_train": 1183,
+      "n_val": 209,
+      "n_test": 608,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.765016878681568,
+          "spearman": 0.7339014111999878,
+          "rmse": 1.9162680429200973,
+          "mae": 1.5373500377299438
+        },
+        "B:potts+gnn": {
+          "pearson": 0.7683361950319701,
+          "spearman": 0.7370390129160315,
+          "rmse": 1.906855009432225,
+          "mae": 1.5267086150732567
+        },
+        "C:mlp": {
+          "pearson": 0.7663887844660461,
+          "spearman": 0.7443796960446335,
+          "rmse": 2.007990422269403,
+          "mae": 1.628707765573365
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.7030757847597805,
+          "spearman": 0.6893565006648303,
+          "rmse": 2.3725281251345067,
+          "mae": 1.940415600559181
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "extrapolation",
+      "seed": 1,
+      "held_positions": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "variance_by_order": {
+        "1": 0.2493872214794361,
+        "2": 0.2413403227904776,
+        "4": 0.4047535194348572
+      },
+      "n_train": 1209,
+      "n_val": 213,
+      "n_test": 578,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.7014530656336958,
+          "spearman": 0.6907470324154471,
+          "rmse": 1.9250872098446485,
+          "mae": 1.5572289533055017
+        },
+        "B:potts+gnn": {
+          "pearson": 0.7026265264059879,
+          "spearman": 0.6917881304323739,
+          "rmse": 1.9267197947801578,
+          "mae": 1.5616011842546886
+        },
+        "C:mlp": {
+          "pearson": 0.6836876593601594,
+          "spearman": 0.6779038613438654,
+          "rmse": 2.129497589956305,
+          "mae": 1.6754908764613825
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.7085099437141645,
+          "spearman": 0.716253343462387,
+          "rmse": 1.984693378128029,
+          "mae": 1.5665135490063429
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "extrapolation",
+      "seed": 2,
+      "held_positions": [
+        0,
+        3,
+        4,
+        5
+      ],
+      "variance_by_order": {
+        "1": 0.3754281686886863,
+        "2": 0.27527934093347567,
+        "4": 0.4347454763761129
+      },
+      "n_train": 1181,
+      "n_val": 208,
+      "n_test": 611,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.6115070902541645,
+          "spearman": 0.5663412283429108,
+          "rmse": 2.373666602888077,
+          "mae": 1.9213716686886353
+        },
+        "B:potts+gnn": {
+          "pearson": 0.6150718941809715,
+          "spearman": 0.569736813724175,
+          "rmse": 2.3503974633816345,
+          "mae": 1.9036028342309363
+        },
+        "C:mlp": {
+          "pearson": 0.5688226407672586,
+          "spearman": 0.5334992090259946,
+          "rmse": 2.6606833490376953,
+          "mae": 2.0643330785060683
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.5896263701153113,
+          "spearman": 0.5400321755704509,
+          "rmse": 2.5786673476919977,
+          "mae": 2.06209447717132
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "extrapolation",
+      "seed": 3,
+      "held_positions": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "variance_by_order": {
+        "1": 0.5958227274793196,
+        "2": 0.26996675187702784,
+        "4": 0.199367769867065
+      },
+      "n_train": 1171,
+      "n_val": 207,
+      "n_test": 622,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8673495818697761,
+          "spearman": 0.8582189071792711,
+          "rmse": 1.805400105088099,
+          "mae": 1.435045722203824
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8668034325827993,
+          "spearman": 0.8594042402360433,
+          "rmse": 1.8177391996282184,
+          "mae": 1.439874240759739
+        },
+        "C:mlp": {
+          "pearson": 0.8549517113792697,
+          "spearman": 0.8354928760211685,
+          "rmse": 2.0750324029933287,
+          "mae": 1.6303096936829324
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8292132576611795,
+          "spearman": 0.8249626105212745,
+          "rmse": 2.1514015706044614,
+          "mae": 1.6949954449546076
+        }
+      }
+    },
+    {
+      "condition": "fourth_order",
+      "split_kind": "extrapolation",
+      "seed": 4,
+      "held_positions": [
+        0,
+        2,
+        4,
+        5
+      ],
+      "variance_by_order": {
+        "1": 0.45702851693412133,
+        "2": 0.15689453258150748,
+        "4": 0.20795163202970135
+      },
+      "n_train": 1190,
+      "n_val": 210,
+      "n_test": 600,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8560889923834761,
+          "spearman": 0.8466206850574585,
+          "rmse": 1.9789995278236132,
+          "mae": 1.5718033253673744
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8591779566996987,
+          "spearman": 0.8485542459840166,
+          "rmse": 1.9527522223176337,
+          "mae": 1.5447623885561517
+        },
+        "C:mlp": {
+          "pearson": 0.8431724220663798,
+          "spearman": 0.8407557798771663,
+          "rmse": 2.123542582893951,
+          "mae": 1.6819733349703192
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8694425066339646,
+          "spearman": 0.8587639410109472,
+          "rmse": 1.8794811789262122,
+          "mae": 1.5150777132495057
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "interpolation",
+      "seed": 0,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.20487182891597822,
+        "2": 0.3032080292663705,
+        "3": 0.3465482931716027,
+        "4": 0.09596287741086745
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8730617767659262,
+          "spearman": 0.8707571297320609,
+          "rmse": 1.5549491653381469,
+          "mae": 1.2448358582401906
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8716598039777586,
+          "spearman": 0.8693986837417734,
+          "rmse": 1.56341957017248,
+          "mae": 1.2526262134950512
+        },
+        "C:mlp": {
+          "pearson": 0.9845682668631998,
+          "spearman": 0.9819835748973431,
+          "rmse": 0.5677326153373623,
+          "mae": 0.4227785321468087
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9805081451341285,
+          "spearman": 0.9789730560816005,
+          "rmse": 0.6323423302292074,
+          "mae": 0.46436395681078824
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "interpolation",
+      "seed": 1,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.19314925703877703,
+        "2": 0.20163686982758006,
+        "3": 0.35309255384575355,
+        "4": 0.09737750872021561
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8575276959552472,
+          "spearman": 0.8548484053025331,
+          "rmse": 1.5360289152959599,
+          "mae": 1.2265824532956342
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8574206854099065,
+          "spearman": 0.8550402190013687,
+          "rmse": 1.53653110694182,
+          "mae": 1.2267675089445422
+        },
+        "C:mlp": {
+          "pearson": 0.9650318285493908,
+          "spearman": 0.9632158325989537,
+          "rmse": 0.7830073836505682,
+          "mae": 0.5848778756706952
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9522433959343753,
+          "spearman": 0.9502418765117282,
+          "rmse": 0.9276132901099811,
+          "mae": 0.700398805582314
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "interpolation",
+      "seed": 2,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.24257404412131484,
+        "2": 0.26604747254212063,
+        "3": 0.28086007434730464,
+        "4": 0.09565366158984134
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8605264911487811,
+          "spearman": 0.848215363846024,
+          "rmse": 1.683661944669701,
+          "mae": 1.3282258211634292
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8597483955927301,
+          "spearman": 0.8475928599553747,
+          "rmse": 1.680910945770147,
+          "mae": 1.3240016475784486
+        },
+        "C:mlp": {
+          "pearson": 0.970401120113332,
+          "spearman": 0.9600990006187539,
+          "rmse": 0.7966236329009521,
+          "mae": 0.6099403710448612
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.967747807614917,
+          "spearman": 0.960939943374646,
+          "rmse": 0.8218182761206214,
+          "mae": 0.6187635948117395
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "interpolation",
+      "seed": 3,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.40912076670066233,
+        "2": 0.16690824137230587,
+        "3": 0.16164750636402467,
+        "4": 0.04968220812021576
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9250504991260979,
+          "spearman": 0.9174726717041981,
+          "rmse": 1.5659238279164938,
+          "mae": 1.239772075492719
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9262331430253986,
+          "spearman": 0.9197813736335853,
+          "rmse": 1.5511148854486176,
+          "mae": 1.2313632679261979
+        },
+        "C:mlp": {
+          "pearson": 0.9889216189028195,
+          "spearman": 0.9878139238370239,
+          "rmse": 0.6200112848910622,
+          "mae": 0.44604428107919686
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9864340789715147,
+          "spearman": 0.9853460334127089,
+          "rmse": 0.681412207598452,
+          "mae": 0.4925070033704351
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "interpolation",
+      "seed": 4,
+      "held_positions": null,
+      "variance_by_order": {
+        "1": 0.4243709473531743,
+        "2": 0.17314289948503173,
+        "3": 0.211862566528682,
+        "4": 0.07130295418989333
+      },
+      "n_train": 1300,
+      "n_val": 300,
+      "n_test": 400,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.9265597136171122,
+          "spearman": 0.920476440477753,
+          "rmse": 1.3854179795655424,
+          "mae": 1.1075247770796943
+        },
+        "B:potts+gnn": {
+          "pearson": 0.9265843835500368,
+          "spearman": 0.9205482534265839,
+          "rmse": 1.3852435016583555,
+          "mae": 1.1072733882924024
+        },
+        "C:mlp": {
+          "pearson": 0.9822863918195206,
+          "spearman": 0.9795224345152157,
+          "rmse": 0.689233473469467,
+          "mae": 0.5461525287615
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.9718287987126432,
+          "spearman": 0.9671692948080926,
+          "rmse": 0.8770781993886099,
+          "mae": 0.6822562395417029
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "extrapolation",
+      "seed": 0,
+      "held_positions": [
+        1,
+        3,
+        4,
+        5
+      ],
+      "variance_by_order": {
+        "1": 0.2304746702559294,
+        "2": 0.31300773031145657,
+        "3": 0.3583315190002591,
+        "4": 0.09469056571136902
+      },
+      "n_train": 1183,
+      "n_val": 209,
+      "n_test": 608,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.7660418947597766,
+          "spearman": 0.7613918124858245,
+          "rmse": 2.149408482781912,
+          "mae": 1.7054063383250757
+        },
+        "B:potts+gnn": {
+          "pearson": 0.7670122648743402,
+          "spearman": 0.76212594486842,
+          "rmse": 2.1584998839957406,
+          "mae": 1.726219940263829
+        },
+        "C:mlp": {
+          "pearson": 0.8303687918876456,
+          "spearman": 0.8141750231398527,
+          "rmse": 1.9103650213458039,
+          "mae": 1.484044842526138
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8290755543489418,
+          "spearman": 0.809999491713434,
+          "rmse": 1.9162018694258003,
+          "mae": 1.4635213820039972
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "extrapolation",
+      "seed": 1,
+      "held_positions": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "variance_by_order": {
+        "1": 0.21042013068355372,
+        "2": 0.21064637655770363,
+        "3": 0.3313817993295213,
+        "4": 0.11221467997500645
+      },
+      "n_train": 1208,
+      "n_val": 213,
+      "n_test": 579,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.7924970945061762,
+          "spearman": 0.779610431440966,
+          "rmse": 1.8021686564458685,
+          "mae": 1.4199353481090806
+        },
+        "B:potts+gnn": {
+          "pearson": 0.7887970919113886,
+          "spearman": 0.777682371858874,
+          "rmse": 1.82029111169432,
+          "mae": 1.435196832837783
+        },
+        "C:mlp": {
+          "pearson": 0.8619194395338841,
+          "spearman": 0.8625117385549476,
+          "rmse": 1.5190352248164416,
+          "mae": 1.227991632399531
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8482731046821443,
+          "spearman": 0.8404084491630155,
+          "rmse": 1.6245690931733408,
+          "mae": 1.33842021764945
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "extrapolation",
+      "seed": 2,
+      "held_positions": [
+        0,
+        1,
+        4,
+        5
+      ],
+      "variance_by_order": {
+        "1": 0.26198254331626664,
+        "2": 0.21964458048379615,
+        "3": 0.31605100919643275,
+        "4": 0.09502442796011899
+      },
+      "n_train": 1181,
+      "n_val": 208,
+      "n_test": 611,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.816928463950923,
+          "spearman": 0.8073427219080598,
+          "rmse": 1.8978569299058015,
+          "mae": 1.5290002813666315
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8116584890691272,
+          "spearman": 0.8011899594964491,
+          "rmse": 1.9581652413419048,
+          "mae": 1.5782021898641287
+        },
+        "C:mlp": {
+          "pearson": 0.8733784098602533,
+          "spearman": 0.8525806480462915,
+          "rmse": 1.6755380112671532,
+          "mae": 1.2873738112477442
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8562745820128095,
+          "spearman": 0.8330490351274529,
+          "rmse": 1.8440138596548439,
+          "mae": 1.501297394390719
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "extrapolation",
+      "seed": 3,
+      "held_positions": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "variance_by_order": {
+        "1": 0.4872776811399827,
+        "2": 0.20594504327242,
+        "3": 0.16754532307912065,
+        "4": 0.05951265275193644
+      },
+      "n_train": 1188,
+      "n_val": 210,
+      "n_test": 602,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8857854513634488,
+          "spearman": 0.8634825716636028,
+          "rmse": 1.7336091015875104,
+          "mae": 1.3828189555830057
+        },
+        "B:potts+gnn": {
+          "pearson": 0.88750927381587,
+          "spearman": 0.8661698940304365,
+          "rmse": 1.721317686287322,
+          "mae": 1.3737779414022555
+        },
+        "C:mlp": {
+          "pearson": 0.9213420874385375,
+          "spearman": 0.9065171321407457,
+          "rmse": 1.4764969719394845,
+          "mae": 1.1644331931534844
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8995609258936422,
+          "spearman": 0.8817292138651137,
+          "rmse": 1.6829587396397656,
+          "mae": 1.3265182157862603
+        }
+      }
+    },
+    {
+      "condition": "mixed_orders",
+      "split_kind": "extrapolation",
+      "seed": 4,
+      "held_positions": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "variance_by_order": {
+        "1": 0.5202469385969822,
+        "2": 0.12297922284445384,
+        "3": 0.23281925904792658,
+        "4": 0.07712055886966944
+      },
+      "n_train": 1192,
+      "n_val": 210,
+      "n_test": 598,
+      "params": {
+        "A:pairwise": 406,
+        "B:potts+gnn": 7537,
+        "C:mlp": 19841,
+        "D:param-matched-mlp": 7651
+      },
+      "metrics": {
+        "A:pairwise": {
+          "pearson": 0.8812286655173898,
+          "spearman": 0.8688601044541303,
+          "rmse": 1.6264915979079693,
+          "mae": 1.3081834620974455
+        },
+        "B:potts+gnn": {
+          "pearson": 0.8809070269163776,
+          "spearman": 0.8678669813183931,
+          "rmse": 1.637992016308354,
+          "mae": 1.3084589026583198
+        },
+        "C:mlp": {
+          "pearson": 0.9256846296740853,
+          "spearman": 0.9155901449615793,
+          "rmse": 1.3255676403252268,
+          "mae": 1.0327727404736917
+        },
+        "D:param-matched-mlp": {
+          "pearson": 0.8919388789647524,
+          "spearman": 0.8849353663308754,
+          "rmse": 1.650028111813266,
+          "mae": 1.3309925581914543
+        }
+      }
+    }
+  ]
+}
