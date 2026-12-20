@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from robust_annealing import (
+from optimization.robust_annealing import (
     AnnealingConfig,
     RobustSequenceAnnealer,
     aggregate_robust_energy,
