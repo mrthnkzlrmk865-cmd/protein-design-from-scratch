@@ -230,6 +230,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  unmapped pos.  : {m['unmapped']}")
         if m["mismatches"]:
             print(f"  mismatched pos.: {m['mismatches']}")
+        if m.get("n_ambiguous"):
+            print(f"  ambiguous pos. : {m['ambiguous_positions']} "
+                  f"(not uniquely placed across equally optimal alignments)")
+            if m.get("ambiguous_gap_positions"):
+                print(f"    of which map-or-unmapped: "
+                      f"{m['ambiguous_gap_positions']}")
+            for p, alts in m.get("alternative_residues_by_position", {}).items():
+                print(f"    position {p} could be: {alts}")
     if report["highlighted_residues"]:
         print(f"Highlighted      : {report['highlighted_residues']}")
     if report["unmapped_highlight_positions"]:

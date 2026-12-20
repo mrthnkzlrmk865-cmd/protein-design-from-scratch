@@ -25,8 +25,12 @@ from visualization import (
     ViewerError,
     ResidueId,
 )
-from visualization.structure_loader import parse_pdb, Chain, Residue
-from visualization.py3dmol_viewer import _ensure_write_html, TESTED_PY3DMOL_VERSION
+from visualization.structure_loader import (
+    parse_pdb, Chain, Residue, Atom, Structure,
+)
+from visualization.py3dmol_viewer import (
+    _ensure_write_html, TESTED_PY3DMOL_VERSION, MIN_PY3DMOL_VERSION,
+)
 
 _HERE = Path(__file__).resolve().parent
 _FIX = _HERE / "fixtures"
@@ -457,6 +461,20 @@ class TestMmcifAuthLabelFallback(unittest.TestCase):
         self.assertEqual(m.coverage, 1.0)
         self.assertEqual(m.residue_for_position(2), ResidueId("A", 202, " "))
 
+    def test_non_numeric_author_seq_falls_back_to_label(self):
+        # auth_seq_id='abc' (non-empty but not an integer) must NOT block
+        # fallback to a valid label_seq_id; a plain first-non-empty resolver
+        # would wrongly take 'abc' and skip the row.
+        s = load_structure(_FIX / "auth_invalid_seq.cif")
+        self.assertEqual(s.chain_ids(), ["A"])
+        chain = s.get_chain("A")
+        nums = [r.res_id.seq_num for r in chain.polymer_residues()]
+        self.assertEqual(nums, [301, 302, 303])   # row1 via label, rows2-3 via auth
+        self.assertEqual(chain.sequence_one_letter(), "AGS")  # VAL row skipped
+        m = map_sequence_to_structure("AGS", chain)
+        self.assertEqual(m.coverage, 1.0)
+        self.assertEqual(m.residue_for_position(1), ResidueId("A", 301, " "))
+
 
 # --------------------------------------------------------------------------- #
 # Strict coordinate validation (phase 3.1)
@@ -625,6 +643,192 @@ class TestAlignmentAmbiguity(unittest.TestCase):
         )
         # no position is both mapped and unmapped
         self.assertTrue(set(m.pairs).isdisjoint(set(m.unmapped)))
+
+
+# --------------------------------------------------------------------------- #
+# Strict normalized-PDB serialization field widths (phase 3.2)
+# --------------------------------------------------------------------------- #
+
+
+def _one_atom_structure(x=1.0, y=0.0, z=0.0, occ=1.0, b=10.0,
+                        name="CA", resn="ALA", cid="A", seq=1, icode=" "):
+    at = Atom(name=name, element="C", alt_loc=" ", x=x, y=y, z=z,
+              occupancy=occ, b_factor=b, is_hetatm=False)
+    res = Residue(res_id=ResidueId(cid, seq, icode), res_name=resn, atoms=[at])
+    ch = Chain(chain_id=cid, residues=[res])
+    return Structure(chains={cid: ch}, source_path="<t>", fmt="pdb")
+
+
+class TestSerializerFieldWidths(unittest.TestCase):
+    def test_positive_and_negative_boundary_coordinates(self):
+        # 9999.999 and -999.999 both format to exactly 8 chars -> allowed.
+        self.assertIn("9999.999", structure_to_pdb(_one_atom_structure(x=9999.999)))
+        self.assertIn("-999.999", structure_to_pdb(_one_atom_structure(x=-999.999)))
+
+    def test_coordinate_overflow_positive(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(x=10000.0))  # 10000.000 = 9 chars
+
+    def test_coordinate_overflow_negative(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(x=-1000.0))  # -1000.000 = 9 chars
+
+    def test_occupancy_overflow(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(occ=1000.0))  # 1000.00 = 7 chars
+
+    def test_bfactor_overflow(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(b=100000.0))
+
+    def test_serial_overflow(self):
+        s = _one_atom_structure()
+        s.chains["A"].residues[0].atoms = [
+            Atom("CA", "C", " ", 1.0, 0.0, 0.0, 1.0, 10.0, False)
+            for _ in range(100001)
+        ]
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(s)
+
+    def test_multichar_insertion_code_rejected(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(icode="AB"))
+
+    def test_invalid_atom_name_length(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(name="TOOLONG"))
+
+    def test_invalid_residue_name_length(self):
+        with self.assertRaises(StructureParseError):
+            structure_to_pdb(_one_atom_structure(resn="TOOLONG"))
+
+    def test_gb1_serialization_meaning_unchanged(self):
+        # Round-trip: serializing GB1 and re-parsing must preserve chain,
+        # sequence, residue IDs and CA coordinates (no silent truncation).
+        s = load_structure(_GB1_PDB)
+        reparsed = parse_pdb(structure_to_pdb(s))
+        self.assertEqual(reparsed.chain_ids(), s.chain_ids())
+        a0, a1 = s.get_chain("A"), reparsed.get_chain("A")
+        self.assertEqual(a1.sequence_one_letter(), a0.sequence_one_letter())
+        self.assertEqual([r.res_id for r in a1.polymer_residues()],
+                         [r.res_id for r in a0.polymer_residues()])
+        for r0, r1 in zip(a0.polymer_residues(), a1.polymer_residues()):
+            c0, c1 = r0.atom("CA"), r1.atom("CA")
+            self.assertAlmostEqual(c0.x, c1.x, places=3)
+            self.assertAlmostEqual(c0.y, c1.y, places=3)
+            self.assertAlmostEqual(c0.z, c1.z, places=3)
+
+
+# --------------------------------------------------------------------------- #
+# Alignment ambiguity exposed in the API (phase 3.2)
+# --------------------------------------------------------------------------- #
+
+
+class TestAlignmentAmbiguityAPI(unittest.TestCase):
+    def test_unambiguous_identity_has_no_ambiguity(self):
+        m = map_sequence_to_structure("MKTAY", _make_chain("MKTAY"))
+        self.assertEqual(m.coverage, 1.0)
+        self.assertEqual(m.ambiguous_positions, [])
+        self.assertEqual(m.n_ambiguous, 0)
+        self.assertEqual(m.alternative_residues_by_position, {})
+
+    def test_repeat_rich_multiple_optimal_alignments(self):
+        # ref AAAA vs structure AAA: one residue deleted, 4 equally optimal
+        # placements -> every position is ambiguous.
+        m = map_sequence_to_structure("AAAA", _make_chain("AAA"))
+        self.assertEqual(m.ambiguous_positions, [1, 2, 3, 4])
+        # the deterministic primary mapping is still a single definite mapping
+        self.assertEqual(m.n_mapped, 3)
+        self.assertEqual(len(m.unmapped), 1)
+
+    def test_position_can_map_to_different_residues(self):
+        # insertion in structure (ref AAA vs struct AAAA): ref positions are
+        # always matched (no gap on the ref side) but to different residues.
+        m = map_sequence_to_structure("AAA", _make_chain("AAAA"))
+        self.assertIn(1, m.ambiguous_positions)
+        self.assertEqual(m.ambiguous_gap_positions, [])  # never a gap here
+        self.assertEqual(
+            [str(r) for r in m.alternative_residues_by_position[1]],
+            ["A/1", "A/2"],
+        )
+
+    def test_position_can_be_mapped_or_unmapped(self):
+        # deletion case: a position maps to a residue in some optimal paths and
+        # to a gap (unmapped) in others.
+        m = map_sequence_to_structure("AAAA", _make_chain("AAA"))
+        self.assertTrue(m.ambiguous_gap_positions)        # at least one such pos
+        self.assertTrue(set(m.ambiguous_gap_positions).issubset(
+            set(m.ambiguous_positions)))
+
+    def test_indel_near_repeat_is_ambiguous_but_anchor_is_not(self):
+        # a distinct residue (K) anchors the alignment; a repeat with one extra
+        # A in the structure is ambiguous only within the repeat run.
+        m = map_sequence_to_structure("AAKAA", _make_chain("AAKAAA"))
+        self.assertEqual(m.coverage, 1.0)
+        # the anchor K maps uniquely
+        self.assertNotIn(3, m.ambiguous_positions)
+
+    def test_primary_mapping_deterministic_across_calls(self):
+        chain_seq, ref = "AAA", "AAAA"
+        m1 = map_sequence_to_structure(ref, _make_chain(chain_seq))
+        m2 = map_sequence_to_structure(ref, _make_chain(chain_seq))
+        self.assertEqual(m1.pairs, m2.pairs)
+        self.assertEqual(m1.ambiguous_positions, m2.ambiguous_positions)
+        self.assertEqual(m1.alternative_residues_by_position,
+                         m2.alternative_residues_by_position)
+
+    def test_ambiguity_distinct_from_unmapped_and_mismatched(self):
+        # a clean unique mapping: unmapped/mismatched/ambiguous all independent.
+        m = map_sequence_to_structure("MKTAY", _make_chain("MKTAY"))
+        self.assertEqual(m.unmapped, [])
+        self.assertEqual(m.mismatches, [])
+        self.assertEqual(m.ambiguous_positions, [])
+
+    def test_report_and_cli_expose_ambiguity(self):
+        # visualize_structure's report carries the ambiguity fields; build a
+        # temp structure (3 ALA) and map a 4-residue reference to force it.
+        d = Path(tempfile.mkdtemp())
+        pdb = d / "rep.pdb"
+        lines = [
+            _pdb_atom(1, "CA", "ALA", "A", 1, "   1.000", "   0.000", "   0.000"),
+            _pdb_atom(2, "CA", "ALA", "A", 2, "   2.000", "   0.000", "   0.000"),
+            _pdb_atom(3, "CA", "ALA", "A", 3, "   3.000", "   0.000", "   0.000"),
+            "END",
+        ]
+        pdb.write_text("\n".join(lines) + "\n")
+        rep = visualize_structure(pdb, out_html=d / "o.html", chain="A",
+                                  sequence="AAAA")
+        self.assertIn("ambiguous_positions", rep["mapping"])
+        self.assertEqual(rep["mapping"]["n_ambiguous"], 4)
+        self.assertTrue(rep["mapping"]["ambiguous_gap_positions"])
+
+
+# --------------------------------------------------------------------------- #
+# py3Dmol compatibility: callable + real-export smoke test (phase 3.2)
+# --------------------------------------------------------------------------- #
+
+
+class TestPy3DmolExportSmoke(unittest.TestCase):
+    def test_min_and_tested_versions_recorded(self):
+        self.assertEqual(TESTED_PY3DMOL_VERSION, "3.0.0")
+        self.assertEqual(MIN_PY3DMOL_VERSION, "3.0.0")
+
+    def test_non_callable_write_html_raises(self):
+        class _Fake:
+            write_html = "not callable"
+        with self.assertRaises(ViewerError):
+            _ensure_write_html(_Fake())
+
+    def test_missing_write_html_raises(self):
+        class _Fake:
+            pass
+        with self.assertRaises(ViewerError):
+            _ensure_write_html(_Fake())
+
+    def test_real_export_smoke_passes_for_installed_py3dmol(self):
+        # the real installed py3Dmol must pass the file-object/fullpage probe.
+        import py3Dmol
+        _ensure_write_html(py3Dmol.view(width=10, height=10))  # no raise
 
 
 if __name__ == "__main__":

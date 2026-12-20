@@ -414,10 +414,29 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
 
             def _resolve(toks: list[str], auth_pos: int | None,
                          label_pos: int | None) -> str | None:
-                """Row-level author/label fallback: author value when present and
-                valid, otherwise the label value (else None)."""
+                """Row-level author/label fallback for a string field: author
+                value when present and valid, otherwise the label value (else
+                None). Used for atom name, component name and chain id -- any
+                non-empty, non-'.'/'?' token is accepted."""
                 v = _tok(toks, auth_pos)
                 return v if v is not None else _tok(toks, label_pos)
+
+            def _resolve_int(toks: list[str], auth_pos: int | None,
+                             label_pos: int | None) -> int | None:
+                """Row-level author/label fallback for an INTEGER field (the
+                residue sequence number). The author value is preferred only when
+                it actually parses as an integer; a non-empty but non-numeric
+                author value (e.g. 'abc') does not block fallback to a valid
+                label value. Returns None if neither yields an integer."""
+                for pos in (auth_pos, label_pos):
+                    v = _tok(toks, pos)
+                    if v is None:
+                        continue
+                    try:
+                        return int(v)
+                    except ValueError:
+                        continue
+                return None
 
             first_model: str | None = None
             k = j
@@ -439,19 +458,17 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
                     elif model != first_model:
                         break  # only the first model
 
-                # Required fields, with per-row author/label resolution.
+                # Required fields, with per-row author/label resolution. The
+                # sequence number is resolved with integer-specific validation so
+                # a non-numeric author value falls back to a valid label value.
                 atom_name = _resolve(toks, ci["atom_auth"], ci["atom_label"])
                 comp = _resolve(toks, ci["comp_auth"], ci["comp_label"])
                 chain_val = _resolve(toks, ci["chain_auth"], ci["chain_label"])
-                seq_raw = _resolve(toks, ci["seq_auth"], ci["seq_label"])
-                # If neither author nor label supplies a required value, the row
-                # is malformed -> skip it (documented policy); never fabricate a
-                # residue number.
-                if None in (atom_name, comp, chain_val, seq_raw):
-                    continue
-                try:
-                    seq_num = int(seq_raw)
-                except ValueError:
+                seq_num = _resolve_int(toks, ci["seq_auth"], ci["seq_label"])
+                # If neither author nor label supplies a valid required value, the
+                # row is malformed -> skip it (documented policy); never fabricate
+                # a residue number.
+                if None in (atom_name, comp, chain_val) or seq_num is None:
                     continue
 
                 grp = _tok(toks, ci["group"]) or "ATOM"
@@ -495,6 +512,22 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
 # --------------------------------------------------------------------------- #
 
 
+def _fmt_fixed(value: float, spec: str, width: int, field: str,
+               context: str) -> str:
+    """Format ``value`` with ``spec`` and require it to fit ``width`` columns.
+
+    Raises ``StructureParseError`` (naming the field and atom/residue) instead of
+    truncating, so a value is never silently altered to fit a PDB field.
+    """
+    s = format(value, spec)
+    if len(s) > width:
+        raise StructureParseError(
+            f"cannot render {field} {value!r} for {context}: formatted value "
+            f"{s!r} exceeds the {width}-character PDB field"
+        )
+    return s
+
+
 def structure_to_pdb(structure: Structure) -> str:
     """Serialize the parser's *selected* atoms back to minimal PDB text.
 
@@ -506,15 +539,25 @@ def structure_to_pdb(structure: Structure) -> str:
     dependent, undocumented-here) alternate-location handling.
 
     The collapse has already removed alternate locations, so every atom is
-    written with a blank altLoc. Atom serials are renumbered 1..N to stay within
-    PDB's 5-column field.
+    written with a blank altLoc. Atom serials are renumbered 1..N.
 
-    Limitations (documented, not silent): the classic PDB format has a single
-    column for the chain ID and four for the residue number. A chain ID longer
-    than one character, or a residue number outside 0..9999, cannot be written
-    faithfully, so this raises ``StructureParseError`` rather than truncating.
-    The loader itself still parses such structures; only this render path is
-    limited. (The GB1 reference and all shipped fixtures are within range.)
+    Every field is **validated, never truncated or wrapped**. The classic PDB
+    format is fixed-width, so a value that cannot be written faithfully raises a
+    ``StructureParseError`` naming the atom/residue and the field:
+
+      * X/Y/Z must each format (``%.3f``) within the 8-character coordinate field
+        (so roughly -999.999 .. 9999.999);
+      * occupancy and B-factor must format (``%.2f``) within their 6-character
+        fields;
+      * there must be at most 99999 atoms (the 5-character serial field; no wrap
+        or duplication);
+      * an insertion code must be at most one character;
+      * an atom name must fit 4 characters, a residue name 3, an element 2;
+      * a chain ID must be exactly one character.
+
+    The loader itself still parses structures outside these bounds (e.g. mmCIF
+    numbering); only this normalized render path rejects what it cannot
+    serialize. (The GB1 reference and all shipped fixtures are within range.)
     """
     lines: list[str] = []
     serial = 0
@@ -526,34 +569,67 @@ def structure_to_pdb(structure: Structure) -> str:
             )
         wrote_polymer = False
         for residue in chain.residues:
-            if not (0 <= residue.res_id.seq_num <= 9999):
+            rid = residue.res_id
+            icode = rid.icode_clean
+            base_ctx = f"{residue.res_name} {cid}/{rid.seq_num}{icode}"
+            if not (0 <= rid.seq_num <= 9999):
                 raise StructureParseError(
-                    f"cannot render residue number {residue.res_id.seq_num} in "
-                    f"chain {cid}: outside the PDB 0..9999 range"
+                    f"cannot render residue number {rid.seq_num} in chain {cid}: "
+                    f"outside the PDB 0..9999 residue-sequence field"
+                )
+            if len(icode) > 1:
+                raise StructureParseError(
+                    f"cannot render insertion code {icode!r} for {base_ctx}: "
+                    f"the PDB insertion-code field is a single column"
+                )
+            if len(residue.res_name) > 3:
+                raise StructureParseError(
+                    f"cannot render residue name {residue.res_name!r} for "
+                    f"{base_ctx}: exceeds the 3-character PDB residue-name field"
                 )
             for atom in residue.atoms:
                 serial += 1
-                rec = "HETATM" if atom.is_hetatm else "ATOM  "
-                # Atom name occupies cols 13-16; 3Dmol trims, so left-justify in
-                # a 4-char field is fine for the names in scope.
+                ctx = f"atom {atom.name} of {base_ctx}"
+                if serial > 99999:
+                    raise StructureParseError(
+                        f"cannot render structure: more than 99999 atoms exceed "
+                        f"the 5-character PDB serial field (reached {ctx})"
+                    )
                 name = atom.name
-                name_field = name.ljust(4) if len(name) >= 4 else (" " + name).ljust(4)
-                icode = residue.res_id.icode_clean or " "
+                if len(name) > 4:
+                    raise StructureParseError(
+                        f"cannot render atom name {name!r} for {ctx}: exceeds the "
+                        f"4-character PDB atom-name field"
+                    )
+                elem = (atom.element or "").strip()
+                if len(elem) > 2:
+                    raise StructureParseError(
+                        f"cannot render element {elem!r} for {ctx}: exceeds the "
+                        f"2-character PDB element field"
+                    )
+                xs = _fmt_fixed(atom.x, ".3f", 8, "X coordinate", ctx)
+                ys = _fmt_fixed(atom.y, ".3f", 8, "Y coordinate", ctx)
+                zs = _fmt_fixed(atom.z, ".3f", 8, "Z coordinate", ctx)
+                occs = _fmt_fixed(atom.occupancy, ".2f", 6, "occupancy", ctx)
+                bs = _fmt_fixed(atom.b_factor, ".2f", 6, "B-factor", ctx)
+                # Atom name convention: a name of <=3 chars is shifted one column
+                # right; a 4-char name fills the field.
+                name_field = name.ljust(4) if len(name) == 4 else (" " + name).ljust(4)
+                rec = "HETATM" if atom.is_hetatm else "ATOM  "
                 line = list(" " * 80)
                 line[0:6] = list(rec)
-                line[6:11] = list(f"{serial % 100000:>5}")
-                line[12:16] = list(name_field[:4])
+                line[6:11] = list(f"{serial:>5}")
+                line[12:16] = list(name_field)
                 line[16] = " "  # altLoc (collapsed)
-                line[17:20] = list(f"{residue.res_name[:3]:>3}")
+                line[17:20] = list(f"{residue.res_name:>3}")
                 line[21] = cid
-                line[22:26] = list(f"{residue.res_id.seq_num:>4}")
-                line[26] = icode
-                line[30:38] = list(f"{atom.x:>8.3f}"[:8])
-                line[38:46] = list(f"{atom.y:>8.3f}"[:8])
-                line[46:54] = list(f"{atom.z:>8.3f}"[:8])
-                line[54:60] = list(f"{atom.occupancy:>6.2f}"[:6])
-                line[60:66] = list(f"{atom.b_factor:>6.2f}"[:6])
-                elem = (atom.element or "").strip()[:2]
+                line[22:26] = list(f"{rid.seq_num:>4}")
+                line[26] = icode if icode else " "
+                line[30:38] = list(f"{xs:>8}")
+                line[38:46] = list(f"{ys:>8}")
+                line[46:54] = list(f"{zs:>8}")
+                line[54:60] = list(f"{occs:>6}")
+                line[60:66] = list(f"{bs:>6}")
                 line[76:78] = list(f"{elem:>2}")
                 lines.append("".join(line).rstrip())
                 if not atom.is_hetatm:

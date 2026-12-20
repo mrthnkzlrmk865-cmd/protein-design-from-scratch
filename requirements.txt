@@ -1,8 +1,10 @@
 torch>=2.0
 numpy>=1.24
 matplotlib>=3.7
-# Visualization only. The viewer uses view.write_html(...); tested with 3.0.0.
-# A runtime check (visualization/py3dmol_viewer._ensure_write_html) raises a
-# clear error if an installed build lacks that API.
-py3Dmol>=2.0,<4
+# Visualization only. The viewer uses view.write_html(file_object, fullpage=...).
+# The minimum is the lowest version actually verified here (3.0.0); a runtime
+# real-export smoke test (visualization/py3dmol_viewer._ensure_write_html ->
+# _smoke_test_write_html) raises a clear error if the installed build does not
+# support that calling convention.
+py3Dmol>=3.0.0,<4
 scipy>=1.10

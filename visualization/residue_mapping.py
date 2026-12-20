@@ -41,10 +41,33 @@ class MappingResult:
     mismatches: list[int] = field(default_factory=list)
     # structure residues not covered by any sequence position
     structure_only: list[ResidueId] = field(default_factory=list)
+    # --- alignment ambiguity (phase 3.2) ----------------------------------- #
+    # 1-based positions that are NOT uniquely placed: across the set of equally
+    # optimal alignments they could align to more than one structure residue,
+    # and/or to a residue in some alignments but to a gap (unmapped) in others.
+    # The deterministic entries above (pairs/unmapped/mismatches) remain the
+    # single primary mapping; these fields only expose that it is not unique.
+    ambiguous_positions: list[int] = field(default_factory=list)
+    # for each ambiguous position, the distinct structure residues it could be
+    # assigned to under some optimal alignment (sorted; may be a single residue
+    # if the only other option is a gap).
+    alternative_residues_by_position: dict[int, list[ResidueId]] = \
+        field(default_factory=dict)
+    # ambiguous positions that could additionally be a gap (unmapped) in some
+    # optimal alignment -- i.e. "mapped in one optimal path, unmapped in another".
+    ambiguous_gap_positions: list[int] = field(default_factory=list)
 
     @property
     def n_mapped(self) -> int:
         return len(self.pairs)
+
+    @property
+    def n_ambiguous(self) -> int:
+        return len(self.ambiguous_positions)
+
+    def is_ambiguous(self, position: int) -> bool:
+        """Whether a 1-based position has more than one optimal assignment."""
+        return position in self.ambiguous_positions
 
     @property
     def coverage(self) -> float:
@@ -67,6 +90,7 @@ class MappingResult:
             f"{len(self.target_sequence)} positions "
             f"(coverage {self.coverage:.3f}); "
             f"{len(self.unmapped)} unmapped, {len(self.mismatches)} mismatched, "
+            f"{self.n_ambiguous} ambiguous, "
             f"{len(self.structure_only)} structure residues uncovered"
         )
 
@@ -121,6 +145,76 @@ def _needleman_wunsch(a: str, b: str, match: int = 2, mismatch: int = -1,
             j -= 1
     pairs.reverse()
     return pairs
+
+
+# --------------------------------------------------------------------------- #
+# Optimal-alignment ambiguity (forward/backward DP, not enumeration)
+# --------------------------------------------------------------------------- #
+
+
+def _optimal_assignments(a: str, b: str, match: int = 2, mismatch: int = -1,
+                         gap: int = -2) -> list[set]:
+    """For each index i of ``a``, the set of assignments it takes in *some*
+    optimal global alignment of ``a`` vs ``b``.
+
+    Returns a list of length ``len(a)``; element i is a set whose members are
+    integer indices ``j`` into ``b`` (``a[i]`` aligned to ``b[j]`` in some
+    optimal alignment) and/or the string ``"GAP"`` (``a[i]`` aligned to a gap in
+    some optimal alignment).
+
+    Method: a standard forward/backward dynamic program. ``F[i][j]`` is the best
+    score aligning ``a[:i]`` with ``b[:j]``; ``B[i][j]`` the best score aligning
+    ``a[i:]`` with ``b[j:]``. An edge lies on an optimal path iff the prefix
+    score, the edge's own contribution, and the suffix score sum to the global
+    optimum. This is O(len(a)*len(b)) time and space -- it never enumerates the
+    (possibly exponential) set of complete alignments.
+    """
+    na, nb = len(a), len(b)
+
+    def sub(i: int, j: int) -> int:
+        return match if a[i] == b[j] else mismatch
+
+    # Forward.
+    F = [[0] * (nb + 1) for _ in range(na + 1)]
+    for i in range(1, na + 1):
+        F[i][0] = i * gap
+    for j in range(1, nb + 1):
+        F[0][j] = j * gap
+    for i in range(1, na + 1):
+        for j in range(1, nb + 1):
+            F[i][j] = max(
+                F[i - 1][j - 1] + sub(i - 1, j - 1),
+                F[i - 1][j] + gap,
+                F[i][j - 1] + gap,
+            )
+
+    # Backward.
+    B = [[0] * (nb + 1) for _ in range(na + 1)]
+    for i in range(na - 1, -1, -1):
+        B[i][nb] = (na - i) * gap
+    for j in range(nb - 1, -1, -1):
+        B[na][j] = (nb - j) * gap
+    for i in range(na - 1, -1, -1):
+        for j in range(nb - 1, -1, -1):
+            B[i][j] = max(
+                B[i + 1][j + 1] + sub(i, j),
+                B[i + 1][j] + gap,
+                B[i][j + 1] + gap,
+            )
+
+    opt = F[na][nb]
+    targets: list[set] = [set() for _ in range(na)]
+    for i in range(na):
+        # a[i] aligned diagonally to b[j]?
+        for j in range(nb):
+            if F[i][j] + sub(i, j) + B[i + 1][j + 1] == opt:
+                targets[i].add(j)
+        # a[i] aligned to a gap (an "up" move) for any column j?
+        for j in range(nb + 1):
+            if F[i][j] + gap + B[i + 1][j] == opt:
+                targets[i].add("GAP")
+                break
+    return targets
 
 
 # --------------------------------------------------------------------------- #
@@ -184,4 +278,23 @@ def map_sequence_to_structure(
 
     result.unmapped.sort()
     result.mismatches.sort()
+
+    # Ambiguity analysis: which positions are not uniquely placed across the set
+    # of equally optimal alignments. This does not change the deterministic
+    # primary mapping above.
+    targets = _optimal_assignments(sequence, struct_seq)
+    for i, tgt in enumerate(targets):
+        res_js = sorted(t for t in tgt if isinstance(t, int))
+        can_gap = "GAP" in tgt
+        n_distinct = len(res_js) + (1 if can_gap else 0)
+        if n_distinct <= 1:
+            continue  # uniquely placed (single residue, or single gap)
+        pos = i + 1
+        result.ambiguous_positions.append(pos)
+        if res_js:
+            result.alternative_residues_by_position[pos] = [
+                residues[j].res_id for j in res_js
+            ]
+        if can_gap:
+            result.ambiguous_gap_positions.append(pos)
     return result
