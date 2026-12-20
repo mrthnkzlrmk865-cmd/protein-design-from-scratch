@@ -19,6 +19,7 @@ from .structure_loader import (
     Chain,
     Structure,
     load_structure,
+    structure_to_pdb,
     StructureParseError,
     THREE_TO_ONE,
 )
@@ -39,6 +40,7 @@ __all__ = [
     "Chain",
     "Structure",
     "load_structure",
+    "structure_to_pdb",
     "StructureParseError",
     "THREE_TO_ONE",
     "MappingResult",

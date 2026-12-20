@@ -100,7 +100,21 @@ sequence and the chain's *observed* one-letter sequence, so it is robust to:
 - **Sequence/structure mismatches** — a differing residue at an aligned position
   is recorded in `mismatches` (and, with `allow_mismatch=False`, treated as
   unmapped rather than mapped to the wrong residue).
-- **Chain selection** — mapping is always against one explicitly chosen chain.
+- **Chain selection** — mapping is always against one chosen chain. For a
+  **multi-chain** structure, an explicit chain is **required**: if a sequence is
+  given without a chain and the structure has more than one chain,
+  `visualize_structure` raises a `ViewerError` (and the CLI exits non-zero with
+  a clear message) rather than silently mapping to the first chain. Automatic
+  chain selection is allowed only when the structure has exactly one chain.
+- **Alignment ambiguity in repetitive regions** — the mapping comes from a
+  global (Needleman–Wunsch) alignment with deterministic tie-breaking, so it is
+  reproducible run-to-run. In a highly repetitive region, though, several
+  equal-scoring alignments can exist and the chosen one-to-one correspondence is
+  only *one* such alignment. Mismatches, unmapped positions, and uncovered
+  structure residues are reported so the correspondence is auditable, but the
+  package does not claim a unique biologically-correct alignment where the
+  sequence evidence is genuinely ambiguous. Prefer an explicit, trusted
+  numbering (as for the GB1 reference) when exactness matters.
 
 The result is a `MappingResult` with: `pairs` (sequence position → `ResidueId`),
 `unmapped`, `mismatches`, `structure_only` (observed residues not covered by the
@@ -133,9 +147,24 @@ core is untouched by this package.
   a file, non-empty), detects the format from extension then content, and parses
   it. Raises `StructureParseError` on any invalid/empty/unsupported input.
 - Supported formats: **PDB** (`.pdb`, `.ent`) and **mmCIF** (`.cif`, `.mmcif`).
-- First model only for multi-model files; author (`auth_*`) numbering preferred
-  for mmCIF; altlocs collapsed deterministically to the highest-occupancy atom
-  per atom name (the set of altloc identifiers is still recorded on the residue).
+- First model only for multi-model files; altlocs collapsed deterministically to
+  the highest-occupancy atom per atom name (the set of altloc identifiers is
+  still recorded on the residue).
+- **mmCIF row-level author/label fallback.** For the atom identifier, component
+  (residue) name, chain identifier, and residue sequence number, each *row* uses
+  its `auth_*` value when present and valid, otherwise falls back to the
+  corresponding `label_*` value. Author numbering is preserved whenever it is
+  available. If a row supplies neither a valid author nor a valid label value
+  for a required field (both `.`/`?`/absent), that row is **skipped** (a
+  documented policy) — a residue number is never fabricated.
+- **Strict coordinate validation.** The mandatory X/Y/Z coordinates are parsed
+  strictly: a blank, non-numeric, or non-finite (NaN/inf) coordinate is rejected
+  with a `StructureParseError` naming the source and the atom/residue. A
+  malformed coordinate is **never** silently turned into `0.0` (an atom at the
+  origin). Optional occupancy/B-factor default to `1.0`/`0.0` when blank; a
+  non-blank but unparseable/non-finite value is rejected (explicit policy).
+- `structure_to_pdb(structure) -> str` — serialize the parser's selected atoms
+  to minimal PDB text (used by the viewer; see the altLoc policy in §5).
 - Data model: `Structure` → `Chain` → `Residue` → `Atom`, with
   `ResidueId(chain_id, seq_num, insertion_code)` (hashable; `str` form like
   `A/39`). `Chain.sequence_one_letter()`, `Chain.polymer_residues()`,
@@ -165,11 +194,34 @@ core is untouched by this package.
   given), highlighted residues, unmapped highlight positions, and the output
   path.
 
-**py3Dmol version / HTML API.** Verified against py3Dmol **3.0.0**. HTML export
-uses `view.write_html(file_object, fullpage=…)`, a documented public method; the
+**py3Dmol version / HTML API.** Minimum supported: **py3Dmol >= 2.0**
+(requirements pin `py3Dmol>=2.0,<4`); **tested with 3.0.0**. HTML export uses
+`view.write_html(file_object, fullpage=…)`, a documented public method; the
 package opens the file handle itself (via `with open(...)`), so the handle is
-closed deterministically. The generated HTML is self-contained (the 3Dmol.js
-viewer loads client-side) and supports interactive rotation and zoom.
+closed deterministically. A runtime check
+(`py3dmol_viewer._ensure_write_html`) raises a clear `ViewerError` if the
+installed build lacks the `write_html` export API, so the dependency
+declaration never promises an API the code cannot use.
+
+**Offline behavior (tested).** The exported HTML embeds the molecular model
+inline, **but loads the 3Dmol.js library from a CDN**
+(`https://cdn.jsdelivr.net/npm/3dmol@3.0.0/build/3Dmol-min.js`). The page is
+therefore **self-contained in data but requires an internet connection to
+render** — it is *not* fully offline. (Verified by inspecting the generated
+HTML.) It supports interactive rotation and zoom once the library has loaded.
+
+**Alternate-location rendering policy.** The parser collapses alternate
+locations to one representative atom per name (highest occupancy). To guarantee
+that the viewer renders *exactly those* atoms — rather than depending on
+3Dmol.js's own (version-dependent, not relied upon here) altLoc handling of the
+raw file — `visualize_structure` feeds 3Dmol a **normalized PDB model generated
+from the parser's selected atoms** (`structure_loader.structure_to_pdb`), with a
+blank altLoc on every atom. A viewer-level test with two conformers at different
+occupancies confirms the embedded/rendered model carries only the
+higher-occupancy conformer. (The normalized-PDB render path supports
+single-character chain IDs and residue numbers 0–9999; the *loader* still parses
+structures outside those bounds, but the render path raises a clear error rather
+than truncating them.)
 
 ---
 
@@ -223,7 +275,18 @@ numbering, missing residues, insertion codes, mismatches), alternate-location
 handling, residue highlighting (including invalid chain/residue requests),
 viewer HTML generation, determinism, and CLI constant provenance.
 
-All fixtures are small and **local**; no test touches the network.
+Phase 3.1 added regression tests for: single-chain auto-mapping vs multi-chain
+mapping requiring an explicit chain (and an explicitly missing chain); mmCIF
+row-level author/label fallback and malformed-row skipping; strict coordinate
+validation (valid / blank / non-numeric / NaN / inf, and optional
+occupancy/B-factor defaults and rejection); the normalized-model altLoc
+rendering policy (parser-selected conformer only); the py3Dmol `write_html`
+capability check and the CDN/not-offline nature of the HTML; and alignment
+behavior on repeat-rich sequences and indels near repeats.
+
+All fixtures are small and **local**; no test touches the network. (The one test
+that asserts the exported HTML references the 3Dmol.js CDN inspects the HTML
+text only; it does not fetch the CDN.)
 
 ---
 
@@ -231,11 +294,21 @@ All fixtures are small and **local**; no test touches the network.
 
 - Parsing is intentionally minimal (ATOM/HETATM records, first model, standard
   amino acids for the polymer sequence). It is sufficient for the shipped GB1
-  reference and the test fixtures; exotic records, multi-character chain IDs in
-  legacy PDB columns, or unusual mmCIF dialects may not be handled.
-- Altlocs are collapsed to a single atom per name for rendering; the viewer does
-  not display alternate conformations separately.
+  reference and the test fixtures; exotic records or unusual mmCIF dialects may
+  not be handled. This is **not** a general-purpose mmCIF parser.
+- The normalized-model render path supports single-character chain IDs and
+  residue numbers 0–9999 (a PDB-format constraint); it raises a clear error for
+  anything outside that, rather than truncating. The loader itself is not so
+  constrained.
+- Altlocs are collapsed to a single atom per name; the viewer renders only the
+  parser-selected conformer and does not display alternate conformations
+  separately.
 - The viewer renders one model/conformer; NMR ensembles show only the first
   model.
+- Exported HTML needs an internet connection to load 3Dmol.js from a CDN (see
+  §5); it is not fully offline.
+- Global-alignment mapping can be genuinely ambiguous in highly repetitive
+  regions (see §4); the reported one-to-one mapping is deterministic but not a
+  claim of unique biological correctness there.
 - As stated at the top: a rendered structure is **not** evidence of folding,
   stability, binding, or function.

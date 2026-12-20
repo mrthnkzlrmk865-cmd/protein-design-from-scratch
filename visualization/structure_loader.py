@@ -18,6 +18,7 @@ and identifiers as written in the file.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -198,14 +199,54 @@ def _assemble(records: list[dict], source: str, fmt: str) -> Structure:
 # --------------------------------------------------------------------------- #
 
 
-def _parse_float(s: str, default: float = 0.0) -> float:
-    s = s.strip()
-    if not s:
+def _parse_coord(s: str, axis: str, source: str, context: str) -> float:
+    """Strictly parse a mandatory atomic coordinate.
+
+    A blank, non-numeric, or non-finite (NaN/inf) value is rejected with a
+    ``StructureParseError`` naming the source and atom/residue. A malformed
+    coordinate is never silently turned into 0.0 (an atom at the origin).
+    """
+    raw = s.strip()
+    if not raw:
+        raise StructureParseError(
+            f"{source}: missing mandatory {axis} coordinate for {context}"
+        )
+    try:
+        value = float(raw)
+    except ValueError:
+        raise StructureParseError(
+            f"{source}: non-numeric {axis} coordinate {raw!r} for {context}"
+        ) from None
+    if not math.isfinite(value):
+        raise StructureParseError(
+            f"{source}: non-finite {axis} coordinate {raw!r} for {context}"
+        )
+    return value
+
+
+def _parse_optional_float(
+    s: str, default: float, field_name: str, source: str, context: str
+) -> float:
+    """Parse an optional numeric field (occupancy / B-factor).
+
+    Policy: a blank field takes the documented ``default``; a *non-blank* but
+    unparseable or non-finite value is rejected with a ``StructureParseError``
+    (it is not silently defaulted).
+    """
+    raw = s.strip()
+    if not raw:
         return default
     try:
-        return float(s)
+        value = float(raw)
     except ValueError:
-        return default
+        raise StructureParseError(
+            f"{source}: invalid {field_name} value {raw!r} for {context}"
+        ) from None
+    if not math.isfinite(value):
+        raise StructureParseError(
+            f"{source}: non-finite {field_name} value {raw!r} for {context}"
+        )
+    return value
 
 
 def parse_pdb(text: str, source: str = "<pdb>") -> Structure:
@@ -239,6 +280,9 @@ def parse_pdb(text: str, source: str = "<pdb>") -> Structure:
             serial = int(line[6:11])
         except ValueError:
             serial = None
+        context = (
+            f"atom {name} of {res_name} {chain_id}/{seq_num}{icode.strip()}"
+        )
         records.append({
             "name": name,
             "res_name": res_name,
@@ -247,11 +291,13 @@ def parse_pdb(text: str, source: str = "<pdb>") -> Structure:
             "icode": icode,
             "alt_loc": line[16:17],
             "element": element,
-            "x": _parse_float(line[30:38]),
-            "y": _parse_float(line[38:46]),
-            "z": _parse_float(line[46:54]),
-            "occupancy": _parse_float(line[54:60], 1.0),
-            "b_factor": _parse_float(line[60:66], 0.0),
+            "x": _parse_coord(line[30:38], "X", source, context),
+            "y": _parse_coord(line[38:46], "Y", source, context),
+            "z": _parse_coord(line[46:54], "Z", source, context),
+            "occupancy": _parse_optional_float(
+                line[54:60], 1.0, "occupancy", source, context),
+            "b_factor": _parse_optional_float(
+                line[60:66], 0.0, "B-factor", source, context),
             "is_hetatm": rec_type == "HETATM",
             "serial": serial,
         })
@@ -325,11 +371,15 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
 
             ci = {
                 "group": idx("_atom_site.group_PDB"),
-                "atom": idx("_atom_site.auth_atom_id", "_atom_site.label_atom_id"),
+                "atom_auth": idx("_atom_site.auth_atom_id"),
+                "atom_label": idx("_atom_site.label_atom_id"),
                 "alt": idx("_atom_site.label_alt_id"),
-                "comp": idx("_atom_site.auth_comp_id", "_atom_site.label_comp_id"),
-                "chain": idx("_atom_site.auth_asym_id", "_atom_site.label_asym_id"),
-                "seq": idx("_atom_site.auth_seq_id", "_atom_site.label_seq_id"),
+                "comp_auth": idx("_atom_site.auth_comp_id"),
+                "comp_label": idx("_atom_site.label_comp_id"),
+                "chain_auth": idx("_atom_site.auth_asym_id"),
+                "chain_label": idx("_atom_site.label_asym_id"),
+                "seq_auth": idx("_atom_site.auth_seq_id"),
+                "seq_label": idx("_atom_site.label_seq_id"),
                 "icode": idx("_atom_site.pdbx_PDB_ins_code"),
                 "x": idx("_atom_site.Cartn_x"),
                 "y": idx("_atom_site.Cartn_y"),
@@ -340,11 +390,34 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
                 "model": idx("_atom_site.pdbx_PDB_model_num"),
                 "serial": idx("_atom_site.id"),
             }
-            if None in (ci["atom"], ci["comp"], ci["chain"], ci["seq"],
-                        ci["x"], ci["y"], ci["z"]):
+            # Each required field needs at least one of its author/label columns.
+            _required = {
+                "atom identifier": (ci["atom_auth"], ci["atom_label"]),
+                "component name": (ci["comp_auth"], ci["comp_label"]),
+                "chain identifier": (ci["chain_auth"], ci["chain_label"]),
+                "residue sequence number": (ci["seq_auth"], ci["seq_label"]),
+            }
+            missing = [nm for nm, (a, lab) in _required.items()
+                       if a is None and lab is None]
+            if missing or None in (ci["x"], ci["y"], ci["z"]):
                 raise StructureParseError(
-                    f"{source!r}: _atom_site loop is missing required columns"
+                    f"{source!r}: _atom_site loop is missing required columns: "
+                    f"{missing or ['coordinates']}"
                 )
+
+            def _tok(toks: list[str], pos: int | None) -> str | None:
+                """A token's value, or None if absent/'.'/'?'/empty."""
+                if pos is None:
+                    return None
+                v = toks[pos]
+                return None if v in (".", "?", "") else v
+
+            def _resolve(toks: list[str], auth_pos: int | None,
+                         label_pos: int | None) -> str | None:
+                """Row-level author/label fallback: author value when present and
+                valid, otherwise the label value (else None)."""
+                v = _tok(toks, auth_pos)
+                return v if v is not None else _tok(toks, label_pos)
 
             first_model: str | None = None
             k = j
@@ -365,35 +438,45 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
                         first_model = model
                     elif model != first_model:
                         break  # only the first model
-                group = toks[ci["group"]] if ci["group"] is not None else "ATOM"
 
-                def _cif_val(key: str, default: str = "") -> str:
-                    pos = ci[key]
-                    if pos is None:
-                        return default
-                    v = toks[pos]
-                    return default if v in (".", "?") else v
-
-                seq_raw = _cif_val("seq")
+                # Required fields, with per-row author/label resolution.
+                atom_name = _resolve(toks, ci["atom_auth"], ci["atom_label"])
+                comp = _resolve(toks, ci["comp_auth"], ci["comp_label"])
+                chain_val = _resolve(toks, ci["chain_auth"], ci["chain_label"])
+                seq_raw = _resolve(toks, ci["seq_auth"], ci["seq_label"])
+                # If neither author nor label supplies a required value, the row
+                # is malformed -> skip it (documented policy); never fabricate a
+                # residue number.
+                if None in (atom_name, comp, chain_val, seq_raw):
+                    continue
                 try:
                     seq_num = int(seq_raw)
                 except ValueError:
                     continue
-                icode = _cif_val("icode", " ") or " "
+
+                grp = _tok(toks, ci["group"]) or "ATOM"
+                icode = _tok(toks, ci["icode"]) or " "
+                alt = _tok(toks, ci["alt"]) or " "
+                element = _tok(toks, ci["elem"]) or ""
+                context = f"atom {atom_name} of {comp} {chain_val}/{seq_num}"
+                occ_raw = _tok(toks, ci["occ"])
+                b_raw = _tok(toks, ci["b"])
                 records.append({
-                    "name": toks[ci["atom"]],
-                    "res_name": toks[ci["comp"]],
-                    "chain_id": toks[ci["chain"]] or " ",
+                    "name": atom_name,
+                    "res_name": comp,
+                    "chain_id": chain_val,
                     "seq_num": seq_num,
                     "icode": icode,
-                    "alt_loc": _cif_val("alt", " ") or " ",
-                    "element": _cif_val("elem"),
-                    "x": _parse_float(toks[ci["x"]]),
-                    "y": _parse_float(toks[ci["y"]]),
-                    "z": _parse_float(toks[ci["z"]]),
-                    "occupancy": _parse_float(_cif_val("occ", "1.0"), 1.0),
-                    "b_factor": _parse_float(_cif_val("b", "0.0"), 0.0),
-                    "is_hetatm": group == "HETATM",
+                    "alt_loc": alt,
+                    "element": element,
+                    "x": _parse_coord(toks[ci["x"]], "X", source, context),
+                    "y": _parse_coord(toks[ci["y"]], "Y", source, context),
+                    "z": _parse_coord(toks[ci["z"]], "Z", source, context),
+                    "occupancy": _parse_optional_float(
+                        occ_raw or "", 1.0, "occupancy", source, context),
+                    "b_factor": _parse_optional_float(
+                        b_raw or "", 0.0, "B-factor", source, context),
+                    "is_hetatm": grp == "HETATM",
                     "serial": None,
                 })
             i = k
@@ -405,6 +488,80 @@ def parse_mmcif(text: str, source: str = "<mmcif>") -> Structure:
             f"no _atom_site records found in {source!r}; not a valid mmCIF file?"
         )
     return _assemble(records, source, "mmcif")
+
+
+# --------------------------------------------------------------------------- #
+# Normalized model serialization (for a consistent viewer input)
+# --------------------------------------------------------------------------- #
+
+
+def structure_to_pdb(structure: Structure) -> str:
+    """Serialize the parser's *selected* atoms back to minimal PDB text.
+
+    This is how the viewer gets a model whose atoms are exactly the ones the
+    parser kept (one representative atom per name after the deterministic
+    highest-occupancy alternate-location collapse). Feeding this to 3Dmol.js --
+    instead of the original raw file -- guarantees that what is rendered matches
+    what the parser selected, rather than relying on 3Dmol.js's own (version-
+    dependent, undocumented-here) alternate-location handling.
+
+    The collapse has already removed alternate locations, so every atom is
+    written with a blank altLoc. Atom serials are renumbered 1..N to stay within
+    PDB's 5-column field.
+
+    Limitations (documented, not silent): the classic PDB format has a single
+    column for the chain ID and four for the residue number. A chain ID longer
+    than one character, or a residue number outside 0..9999, cannot be written
+    faithfully, so this raises ``StructureParseError`` rather than truncating.
+    The loader itself still parses such structures; only this render path is
+    limited. (The GB1 reference and all shipped fixtures are within range.)
+    """
+    lines: list[str] = []
+    serial = 0
+    for cid, chain in structure.chains.items():
+        if len(cid) != 1:
+            raise StructureParseError(
+                f"cannot render chain id {cid!r}: the normalized PDB model "
+                f"supports single-character chain IDs only"
+            )
+        wrote_polymer = False
+        for residue in chain.residues:
+            if not (0 <= residue.res_id.seq_num <= 9999):
+                raise StructureParseError(
+                    f"cannot render residue number {residue.res_id.seq_num} in "
+                    f"chain {cid}: outside the PDB 0..9999 range"
+                )
+            for atom in residue.atoms:
+                serial += 1
+                rec = "HETATM" if atom.is_hetatm else "ATOM  "
+                # Atom name occupies cols 13-16; 3Dmol trims, so left-justify in
+                # a 4-char field is fine for the names in scope.
+                name = atom.name
+                name_field = name.ljust(4) if len(name) >= 4 else (" " + name).ljust(4)
+                icode = residue.res_id.icode_clean or " "
+                line = list(" " * 80)
+                line[0:6] = list(rec)
+                line[6:11] = list(f"{serial % 100000:>5}")
+                line[12:16] = list(name_field[:4])
+                line[16] = " "  # altLoc (collapsed)
+                line[17:20] = list(f"{residue.res_name[:3]:>3}")
+                line[21] = cid
+                line[22:26] = list(f"{residue.res_id.seq_num:>4}")
+                line[26] = icode
+                line[30:38] = list(f"{atom.x:>8.3f}"[:8])
+                line[38:46] = list(f"{atom.y:>8.3f}"[:8])
+                line[46:54] = list(f"{atom.z:>8.3f}"[:8])
+                line[54:60] = list(f"{atom.occupancy:>6.2f}"[:6])
+                line[60:66] = list(f"{atom.b_factor:>6.2f}"[:6])
+                elem = (atom.element or "").strip()[:2]
+                line[76:78] = list(f"{elem:>2}")
+                lines.append("".join(line).rstrip())
+                if not atom.is_hetatm:
+                    wrote_polymer = True
+        if wrote_polymer:
+            lines.append("TER")
+    lines.append("END")
+    return "\n".join(lines) + "\n"
 
 
 # --------------------------------------------------------------------------- #
