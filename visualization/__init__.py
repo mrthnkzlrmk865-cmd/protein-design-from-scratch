@@ -32,6 +32,18 @@ from .py3dmol_viewer import (
     ViewerError,
     visualize_structure,
 )
+from .structure_geometry import (
+    GeometryError,
+    ResidueCoordinate,
+    Neighbor,
+    NeighborhoodResult,
+    CADistanceMatrix,
+    CAContactMap,
+    extract_ca_coordinates,
+    compute_ca_distance_matrix,
+    compute_ca_contact_map,
+    ca_neighborhoods,
+)
 
 __all__ = [
     "Atom",
@@ -48,4 +60,14 @@ __all__ = [
     "StructureViewer",
     "ViewerError",
     "visualize_structure",
+    "GeometryError",
+    "ResidueCoordinate",
+    "Neighbor",
+    "NeighborhoodResult",
+    "CADistanceMatrix",
+    "CAContactMap",
+    "extract_ca_coordinates",
+    "compute_ca_distance_matrix",
+    "compute_ca_contact_map",
+    "ca_neighborhoods",
 ]
