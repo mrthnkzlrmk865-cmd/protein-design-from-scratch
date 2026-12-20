@@ -368,3 +368,113 @@ text only; it does not fetch the CDN.)
   rather than only documented.
 - As stated at the top: a rendered structure is **not** evidence of folding,
   stability, binding, or function.
+
+---
+
+## 9. Cα structural geometry (phase 4A)
+
+`visualization/structure_geometry.py` is a small, dependency-free layer (stdlib
+`math` only; no py3Dmol, NumPy, SciPy, Biopython or gemmi) that measures Cα
+geometry of an existing structure. It is independent of the 3D viewer. The
+reference target is experimental GB1 (PDB 1PGB, chain A).
+
+> **Interpretation.** A Cα distance or contact map describes spatial geometry in
+> the supplied structure. It does **not** establish binding, affinity, molecular
+> recognition, stability, function, or therapeutic relevance. This is not a
+> protein-folding predictor or a binding predictor. The target positions
+> 39/40/41/54 are reference points for a geometric neighborhood query only — no
+> binding partners, interaction energies, functional importance, or mutation
+> effects are inferred.
+
+### Sequence-position indexing (mandatory distinction)
+
+Every reported position is a **1-based index into `chain.polymer_residues()`
+order**, *not* a raw PDB residue sequence number. PDB numbering may have gaps,
+insertion codes, and non-contiguous author identifiers, so each result keeps
+three things together: the 1-based polymer `sequence_position`, the actual
+`ResidueId` (chain/author-number/icode), and the one-letter `amino_acid`.
+
+### Cα coordinate extraction
+
+`extract_ca_coordinates(chain) -> list[ResidueCoordinate]` returns one
+`ResidueCoordinate(sequence_position, residue_id, amino_acid, coordinates)` per
+polymer residue, in parser order. A residue with no Cα atom is **kept** with
+`coordinates=None` (never dropped, never fabricated). A **non-finite** Cα
+coordinate (NaN/±inf) is rejected with a `GeometryError` naming the chain,
+polymer position, and residue. Chain selection is explicit (pass a `Chain`).
+
+### Cα distance matrix
+
+`compute_ca_distance_matrix(chain) -> CADistanceMatrix` computes pairwise
+Euclidean distances `d(i,j) = sqrt((xi−xj)²+(yi−yj)²+(zi−zj)²)` in **ångströms**.
+Properties: rows/columns follow 1-based polymer order and span the **full**
+sequence (missing-Cα positions included as `None` rows/columns); the diagonal is
+exactly `0.0` for residues with a Cα; the matrix is symmetric; values are **not
+rounded** (rounding happens only in CSV export). `missing_ca_positions` lists
+positions lacking a Cα.
+
+### Cα contact map
+
+`compute_ca_contact_map(distance_matrix, cutoff=8.0, min_separation=4) ->
+CAContactMap`. A pair `(i, j)` is a contact (`True`) iff both Cα are available,
+`|i − j| >= min_separation` (1-based polymer positions), and the Cα distance is
+`<= cutoff` (the cutoff boundary is **inclusive**). A missing-Cα pair is `None`;
+a valid pair excluded by the diagonal/minimum-separation rule or beyond the
+cutoff is `False` (so `None` is distinct from `False`). The diagonal is excluded.
+`cutoff` must be finite and positive; `min_separation` must be an integer `>= 1`;
+invalid values raise `GeometryError` (never silently substituted).
+`n_contacts`/`contact_pairs()` count each unordered pair once.
+
+### Neighborhood queries
+
+`ca_neighborhoods(distance_matrix, positions=(39,40,41,54), cutoff=8.0,
+min_separation=4) -> list[NeighborhoodResult]` reports Cα neighbors within
+`cutoff` Å of each 1-based target polymer position. The target itself and any
+residue within `min_separation` of it are excluded. Each `Neighbor` carries the
+neighbor's polymer `sequence_position`, actual `ResidueId`, `amino_acid`, and Cα
+`distance` (Å); neighbors are sorted by (distance, sequence position). A target
+with a missing Cα is reported with `target_ca_missing=True` and no neighbors; a
+target outside the polymer range raises `GeometryError`.
+
+### CLI and CSV export
+
+`scripts/analyze_gb1_geometry.py` (default input `data/pdb_cache/1PGB.pdb`, chain
+`A`). Arguments: `--structure`, `--chain`, `--contact-cutoff`,
+`--min-separation`, `--neighborhood-cutoff`, `--positions`, `--out-dir`. Output
+goes to a git-ignored directory (default `outputs/geometry/`). Four deterministic
+CSVs are written with stdlib `csv`:
+
+- `ca_coordinates.csv` — `sequence_position, residue_id, amino_acid, x/y/z`
+  (Å; `NA` for a missing Cα).
+- `ca_distance_matrix.csv` — labeled by `sequence_position` and `residue_id`,
+  one column per position; distances in Å, `NA` for missing.
+- `ca_contact_map.csv` — same labeling; `1` contact / `0` non-contact / `NA`
+  missing.
+- `ca_neighborhoods.csv` — one row per neighbor with a `status` column
+  (`ok` / `target_ca_missing` / `no_neighbors`); distance in Å.
+
+Exported distances use a fixed, documented precision (**3 decimal places**);
+the underlying calculated values are never rounded. Missing Cα values are
+represented explicitly as `NA` — never as a misleading `0`.
+
+Example:
+
+```
+python scripts/analyze_gb1_geometry.py
+```
+
+For GB1 1PGB chain A this reports: polymer length 56, 56 residues with Cα, 0
+missing, a 56×56 matrix, and **116 unique contacts** at cutoff 8.0 Å with
+minimum separation 4. Neighbor counts within 8.0 Å (min separation 4) are 6, 6,
+4, and 10 for polymer positions 39, 40, 41, and 54 respectively (which here map
+to `ResidueId`s A/39, A/40, A/41, A/54). These numbers are computed from the
+reference structure, not hard-coded assumptions.
+
+### Limitations
+
+- Geometry uses the Cα atom only; side-chain and all-atom contacts are out of
+  scope for this phase.
+- A contact/neighbor is a distance threshold, not a chemical or biological
+  interaction (see the interpretation note above).
+- Viewer overlays and contact-map rendering are intentionally deferred to a
+  later phase; this module does not touch py3Dmol.
