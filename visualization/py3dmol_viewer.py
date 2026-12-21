@@ -1,6 +1,6 @@
 """Interactive 3D viewer built on py3Dmol, exported to HTML.
 
-Wraps py3Dmol (requirements pin ``>=2.0``; tested with 3.0.0, which provides the
+Wraps py3Dmol (requirements pin ``>=3.0.0,<4``; tested with 3.0.0, which provides the
 ``write_html`` export API) to render a cartoon/ribbon view with chain-aware
 coloring, a configurable background, a sensible initial camera (fit-to-view),
 and residue highlighting either by explicit structure ``ResidueId`` or by
@@ -30,9 +30,10 @@ stability, binding, or function, and no such claim should be made from a view.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
-import py3Dmol  # requirements.txt pins >=2.0; tested with 3.0.0 (write_html API)
+import py3Dmol  # requirements.txt pins >=3.0.0,<4; tested with 3.0.0 (write_html API)
 
 from .structure_loader import (
     Structure,
@@ -239,6 +240,73 @@ class StructureViewer:
             self.highlight_residues(resolved, color=color,
                                     add_sticks=add_sticks, label=label)
         return self, unmapped
+
+    # -- Cα markers ----------------------------------------------------------- #
+
+    def _resolve_ca(self, res_id: ResidueId):
+        """The parser-selected Cα atom for ``res_id``.
+
+        Resolves through the parsed structure (never guessed PDB numbering): the
+        chain must exist (else ``StructureParseError``), the residue must exist
+        and carry a Cα atom (else ``ViewerError``).
+        """
+        chain = self.structure.get_chain(res_id.chain_id)  # validates chain
+        residue = next((r for r in chain.residues if r.res_id == res_id), None)
+        if residue is None:
+            raise ViewerError(
+                f"residue {res_id} does not exist in the structure "
+                f"(chain {res_id.chain_id} has {len(chain.residues)} residues)"
+            )
+        ca = residue.atom("CA")
+        if ca is None:
+            raise ViewerError(
+                f"residue {res_id} has no Cα atom; cannot place a Cα marker"
+            )
+        return ca
+
+    def add_ca_spheres(
+        self,
+        residue_ids: list[ResidueId],
+        radius: float = 0.8,
+        color: str = _DEFAULT_HIGHLIGHT,
+        opacity: float = 1.0,
+        label: bool = False,
+    ) -> "StructureViewer":
+        """Draw a sphere marker at each residue's parser-selected Cα atom.
+
+        Coordinates are resolved from the parsed structure by ``ResidueId`` (not
+        from guessed numbering). A missing chain raises ``StructureParseError``;
+        a missing residue or missing Cα raises ``ViewerError`` -- a marker is
+        never drawn at a fabricated or missing coordinate. ``radius`` must be
+        finite and positive; ``opacity`` must be finite in [0, 1]; ``color``
+        must be a non-empty string.
+        """
+        if not isinstance(radius, (int, float)) or isinstance(radius, bool) \
+                or not math.isfinite(radius) or radius <= 0:
+            raise ViewerError(f"sphere radius must be finite and positive, "
+                              f"got {radius!r}")
+        if not isinstance(opacity, (int, float)) or isinstance(opacity, bool) \
+                or not math.isfinite(opacity) or not (0.0 <= opacity <= 1.0):
+            raise ViewerError(f"sphere opacity must be finite in [0, 1], got "
+                              f"{opacity!r}")
+        if not isinstance(color, str) or not color:
+            raise ViewerError(f"sphere color must be a non-empty string, got "
+                              f"{color!r}")
+        for rid in residue_ids:
+            ca = self._resolve_ca(rid)
+            self._view.addSphere({
+                "center": {"x": ca.x, "y": ca.y, "z": ca.z},
+                "radius": float(radius),
+                "color": color,
+                "opacity": float(opacity),
+            })
+            if label:
+                self._view.addLabel(str(rid), {
+                    "position": {"x": ca.x, "y": ca.y, "z": ca.z},
+                    "fontSize": 11, "showBackground": True,
+                    "backgroundColor": color, "fontColor": "white",
+                })
+        return self
 
     # -- camera / export ------------------------------------------------------ #
 

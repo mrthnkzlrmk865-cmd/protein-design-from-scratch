@@ -476,5 +476,170 @@ reference structure, not hard-coded assumptions.
   scope for this phase.
 - A contact/neighbor is a distance threshold, not a chemical or biological
   interaction (see the interpretation note above).
-- Viewer overlays and contact-map rendering are intentionally deferred to a
-  later phase; this module does not touch py3Dmol.
+- The geometry engine itself does not touch py3Dmol. Geometry-aware 3D overlays
+  and 2D contact-map rendering are provided separately in phase 4B
+  (section 10), which consumes these models without recomputing them.
+
+## 10. Geometry-aware 3D viewer and 2D contact map (phase 4B)
+
+Phase 4B renders the phase 4A geometry: an interactive 3D view that highlights
+target residues and their Cα neighborhoods, and a standalone 2D Cα contact-map
+SVG. The geometry engine (section 9) remains the single source of truth —
+nothing here recomputes distances, contacts, or neighborhoods. The module
+`visualization/geometry_visualization.py` adds only rendering (the existing
+py3Dmol viewer, the Python standard library, and hand-written SVG); it adds no
+new dependency and makes no network call.
+
+> **Interpretation (unchanged, and binding on this section).** A contact map
+> represents Cα distance thresholds in a supplied structure. It does not
+> establish a chemical interaction, binding, affinity, molecular recognition,
+> stability, folding, function, or therapeutic relevance. The 3D overlays and
+> the contact-map SVG are geometric views of one reference structure, not a
+> protein-design, docking, or binding-prediction tool.
+
+### Polymer position → ResidueId resolution (mandatory)
+
+Target positions are **1-based indices into `chain.polymer_residues()`**, never
+raw PDB residue numbers. Every target and every neighbor is resolved through the
+phase 4A `ResidueCoordinate` / `Neighbor` objects, and the viewer places markers
+at those residues' actual parser-selected Cα coordinates. The raw PDB number and
+the 1-based polymer position can differ (gaps, insertion codes, author
+numbering); the code never assumes they coincide. For GB1 1PGB chain A the
+default targets 39/40/41/54 resolve to `ResidueId`s A/39, A/40, A/41, A/54 — a
+coincidence of that structure's numbering, confirmed at run time, not assumed.
+
+### 3D geometry view — `visualize_geometry(...)`
+
+```python
+from visualization import load_structure, visualize_geometry
+
+report = visualize_geometry(
+    load_structure("data/pdb_cache/1PGB.pdb"),   # Structure or a path
+    out_html="outputs/geometry_view/gb1_geometry_view.html",
+    chain="A",
+    positions=(39, 40, 41, 54),
+    neighborhood_cutoff=8.0,
+    min_separation=4,
+)
+```
+
+Appearance:
+
+- The selected chain is drawn as a cartoon/ribbon (N→C spectrum).
+- **Target residues** get one distinct color (warm red `#D6604D`), a residue
+  label, and larger Cα sphere markers (radius 1.1).
+- The **de-duplicated union of the targets' Cα neighborhoods** gets a second
+  color (cool blue `#4393C3`) and smaller Cα spheres (radius 0.7). A residue
+  that is itself a target keeps target styling and never appears in the neighbor
+  union, even when it is within another target's neighborhood.
+- Markers are placed at the parser-selected Cα coordinates via the viewer's
+  public `StructureViewer.add_ca_spheres(...)`. A target or neighbor whose Cα is
+  missing is reported and simply gets no sphere — no marker is ever drawn at a
+  fabricated coordinate. No connectors are drawn between residues (nothing that
+  could imply a bond or interaction).
+
+`add_ca_spheres` validates its parameters (`radius` finite and positive,
+`opacity` finite in [0, 1], `color` a non-empty string) and raises
+`ViewerError` otherwise; a missing residue or missing Cα also raises
+`ViewerError`. The HTML is exported through the existing `to_html()`, which runs
+a real py3Dmol export smoke test. **The page loads the 3Dmol.js library from a
+CDN (`cdn.jsdelivr.net`), so it is self-contained in data but requires an
+internet connection to render — it is not fully offline.**
+
+`visualize_geometry` returns a report dict: structure source, chain, polymer
+length, target positions and their actual `ResidueId`s, cutoff, min-separation,
+per-target neighbor positions/`ResidueId`s/distances, any missing-Cα positions
+(and missing-Cα targets), the neighbor-union size, and the output HTML path.
+
+### 2D contact-map SVG — `render_contact_map_svg(...)`
+
+```python
+from visualization import (
+    load_structure, compute_ca_distance_matrix,
+    compute_ca_contact_map, render_contact_map_svg,
+)
+
+chain = load_structure("data/pdb_cache/1PGB.pdb").get_chain("A")
+cm = compute_ca_contact_map(compute_ca_distance_matrix(chain),
+                            cutoff=8.0, min_separation=4)
+render_contact_map_svg(cm, "outputs/geometry_view/ca_contact_map.svg",
+                       target_positions=(39, 40, 41, 54))
+```
+
+The SVG consumes a phase 4A `CAContactMap` directly (no recomputation). It is a
+square grid of equal cells, one per `(i, j)` polymer-position pair.
+
+**Matrix semantics and legend.** The contact map stores `True` (contact),
+`False`, or `None` (missing Cα). Because the engine stores `False` for *both* a
+valid non-contact *and* the excluded near-diagonal separation band, the renderer
+recovers the band from the stored `min_separation` and shows four visually and
+textually distinguishable classes (color is never the only cue — each has a
+named legend entry):
+
+| Class | Meaning |
+| --- | --- |
+| Contact | Cα distance ≤ cutoff (and `|i − j| ≥ min_separation`) |
+| Valid non-contact | both Cα present, beyond cutoff |
+| Missing Cα | no measurement (never shown as a non-contact) |
+| Excluded | `|i − j| < min_separation` (near-diagonal band) |
+
+**Axis orientation.** Both axes are 1-based polymer-sequence positions; position
+1 is at the top-left, rows increase downward and columns rightward, so the map
+is symmetric about the main (top-left→bottom-right) diagonal. Tick labels appear
+at readable intervals (and always at 1 and N). The title states the chain,
+cutoff, and min-separation; a footer states that a contact is a geometric
+distance threshold only. Target positions (39/40/41/54 by default) are marked
+with triangles on both axes plus faint guide lines. The file is self-contained
+(no JavaScript, no external assets) and is valid XML parseable by the stdlib
+`xml.etree.ElementTree`; all text is XML-escaped. Output is deterministic.
+
+### CLI — `scripts/view_gb1_geometry.py`
+
+```
+python scripts/view_gb1_geometry.py
+```
+
+Defaults: load `data/pdb_cache/1PGB.pdb`, chain `A`, targets 39/40/41/54,
+neighborhood and contact cutoffs 8.0 Å, minimum separation 4. It writes one 3D
+HTML file and one contact-map SVG to a git-ignored directory
+(default `outputs/geometry_view/`):
+
+- `gb1_geometry_view.html` — the interactive 3D view.
+- `ca_contact_map.svg` — the 2D contact map.
+
+Arguments: `--structure`, `--chain`, `--positions`, `--neighborhood-cutoff`,
+`--contact-cutoff`, `--min-separation`, `--out-dir`. The CLI prints a summary
+(chain and polymer length, targets with their actual `ResidueId`s, unique
+contact count and cutoff, per-target neighbor counts, missing-Cα positions, and
+both output paths). Invalid input (unknown chain, out-of-range target,
+non-positive cutoff, bad separation, missing file) exits with a non-zero status
+and a useful message, writing no output.
+
+For GB1 1PGB chain A the defaults produce polymer length 56, targets
+A/39, A/40, A/41, A/54, **116 unique contacts** at 8.0 Å / min-separation 4, and
+neighbor counts 6, 6, 4, 10 for positions 39, 40, 41, 54.
+
+### Tests
+
+`visualization/tests/test_geometry_visualization.py` covers: polymer-position →
+`ResidueId` resolution; 3D Cα sphere markers (target/neighbor coordinates,
+distinct styling, de-duplication, targets keeping their styling, missing-Cα →
+no sphere, parameter validation, and a real py3Dmol export smoke test — no test
+claims browser rendering); the contact-map SVG (valid XML, cell count, cell
+classes, symmetry, target markers on both axes, cutoff/min-separation in the
+title, missing never rendered as non-contact, no external assets, determinism);
+a GB1 integration test (length 56; targets A/39–A/54; 116 contacts; neighbor
+counts 6/6/4/10; both outputs created and valid); and the CLI (default run,
+custom output dir, and non-zero exit on invalid input). The phase 4A
+robust-distance behavior (`math.dist`, large-but-finite vs non-representable
+separations) is tested in `test_structure_geometry.py`.
+
+### Limitations
+
+- As in phase 4A: Cα-only geometry; a contact/neighbor is a distance threshold,
+  not a chemical or biological interaction.
+- The 3D HTML requires a CDN for the 3Dmol.js library, so it is not fully
+  offline.
+- The views describe one supplied reference structure (GB1 1PGB only in this
+  project); they perform no design, docking, mutation ranking, or binding
+  prediction.

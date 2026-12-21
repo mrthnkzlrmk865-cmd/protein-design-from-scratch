@@ -31,7 +31,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .structure_loader import Chain, Residue
+from .structure_loader import Chain, Residue, ResidueId
 
 _CA = "CA"
 
@@ -63,7 +63,7 @@ class ResidueCoordinate:
     """
 
     sequence_position: int
-    residue_id: "object"           # ResidueId (kept loose to avoid re-import)
+    residue_id: ResidueId
     amino_acid: str
     coordinates: Optional[tuple[float, float, float]]
 
@@ -77,7 +77,7 @@ class Neighbor:
     """A Cα neighbor of a target position."""
 
     sequence_position: int
-    residue_id: "object"
+    residue_id: ResidueId
     amino_acid: str
     distance: float               # Å
 
@@ -87,7 +87,7 @@ class NeighborhoodResult:
     """Cα neighbors around one target polymer position."""
 
     target_position: int
-    target_residue_id: "object"
+    target_residue_id: ResidueId
     target_amino_acid: str
     target_ca_missing: bool
     cutoff: float
@@ -235,9 +235,11 @@ def missing_ca_positions(residues: list[ResidueCoordinate]) -> list[int]:
 
 def _euclidean(a: tuple[float, float, float],
                b: tuple[float, float, float]) -> float:
-    return math.sqrt(
-        (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
-    )
+    """Euclidean distance, computed with ``math.dist`` for numerical
+    robustness (it avoids intermediate overflow that squaring large but finite
+    coordinates could cause). The result is returned unrounded; finiteness is
+    checked by the caller, which holds the residue context for the error."""
+    return math.dist(a, b)
 
 
 def compute_ca_distance_matrix(chain: Chain) -> CADistanceMatrix:
@@ -260,6 +262,16 @@ def compute_ca_distance_matrix(chain: Chain) -> CADistanceMatrix:
             if cj is None:
                 continue
             d = _euclidean(ci, cj)
+            if not math.isfinite(d):
+                ri, rj = residues[i], residues[j]
+                raise GeometryError(
+                    f"non-finite Cα distance between chain {chain.chain_id} "
+                    f"polymer position {ri.sequence_position} "
+                    f"(residue {ri.residue_id}) and position "
+                    f"{rj.sequence_position} (residue {rj.residue_id}); the "
+                    f"coordinates are finite but their separation is not "
+                    f"representable as a finite float"
+                )
             values[i][j] = d
             values[j][i] = d
     return CADistanceMatrix(
