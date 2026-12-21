@@ -308,6 +308,44 @@ class TestNumericalIntegrity(unittest.TestCase):
         self.assertIsNone(dm.values[0][1])
         self.assertIsNone(dm.values[1][1])
 
+    def test_large_but_finite_distance_representable(self):
+        # math.dist avoids the intermediate overflow that squaring large (but
+        # finite) coordinates would cause: a single-axis separation of 1e200 is
+        # exactly representable, and a three-axis one stays finite where the
+        # naive sum-of-squares would overflow.
+        chain = _chain([
+            _residue("A", 1, ca=(0.0, 0.0, 0.0)),
+            _residue("A", 2, ca=(1e200, 0.0, 0.0)),
+            _residue("A", 3, ca=(1e200, 1e200, 1e200)),
+        ])
+        dm = compute_ca_distance_matrix(chain)
+        self.assertEqual(dm.values[0][1], 1e200)
+        self.assertTrue(math.isfinite(dm.values[0][2]))
+        self.assertAlmostEqual(dm.values[0][2], math.sqrt(3.0) * 1e200)
+
+    def test_nonrepresentable_distance_rejected(self):
+        # The coordinates are each finite, but their true separation exceeds the
+        # largest finite float, so math.dist yields inf. This must raise rather
+        # than silently returning inf or substituting zero.
+        chain = _chain([
+            _residue("A", 1, ca=(0.0, 0.0, 0.0)),
+            _residue("A", 2, ca=(1.5e308, 1.5e308, 1.5e308)),
+        ])
+        with self.assertRaises(GeometryError) as ctx:
+            compute_ca_distance_matrix(chain)
+        msg = str(ctx.exception)
+        self.assertIn("A/1", msg)
+        self.assertIn("A/2", msg)
+        self.assertIn("finite", msg)
+
+    def test_exact_3_4_5_preserved(self):
+        # Preserve the existing exact 3-4-5 geometry result under math.dist.
+        chain = _chain_from_coords([(0, 0, 0), (3, 0, 0), (3, 4, 0)])
+        dm = compute_ca_distance_matrix(chain)
+        self.assertEqual(dm.values[0][1], 3.0)
+        self.assertEqual(dm.values[1][2], 4.0)
+        self.assertEqual(dm.values[0][2], 5.0)
+
 
 # --------------------------------------------------------------------------- #
 # G. GB1 integration

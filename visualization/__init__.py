@@ -44,6 +44,10 @@ from .structure_geometry import (
     compute_ca_contact_map,
     ca_neighborhoods,
 )
+from .geometry_visualization import (
+    visualize_geometry,
+    render_contact_map_svg,
+)
 
 __all__ = [
     "Atom",
@@ -70,4 +74,6 @@ __all__ = [
     "compute_ca_distance_matrix",
     "compute_ca_contact_map",
     "ca_neighborhoods",
+    "visualize_geometry",
+    "render_contact_map_svg",
 ]
