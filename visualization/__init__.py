@@ -47,6 +47,7 @@ from .structure_geometry import (
 from .geometry_visualization import (
     visualize_geometry,
     render_contact_map_svg,
+    GeometryVisualizationError,
 )
 
 __all__ = [
@@ -76,4 +77,5 @@ __all__ = [
     "ca_neighborhoods",
     "visualize_geometry",
     "render_contact_map_svg",
+    "GeometryVisualizationError",
 ]

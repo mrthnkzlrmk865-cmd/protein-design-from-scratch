@@ -40,6 +40,14 @@ from .structure_geometry import (
     DEFAULT_TARGET_POSITIONS,
 )
 
+
+class GeometryVisualizationError(ValueError):
+    """Raised for an invalid geometry-visualization request: a non-positive-
+    integer SVG dimension or tick interval, a target position that is not an
+    in-range integer, or a contact map whose stored dimensions are inconsistent.
+    It is a ``ValueError`` subclass, so existing ``ValueError`` handling (e.g. in
+    the CLI) still catches it."""
+
 # Distinct, accessible colors for targets vs neighbors (not relied on alone --
 # targets are also labeled and drawn with larger spheres).
 _TARGET_COLOR = "#D6604D"      # warm red
@@ -193,6 +201,71 @@ _CLASS_FILL = {
 }
 
 
+def _require_positive_int(value, name: str) -> int:
+    """Return ``value`` if it is a positive ``int`` (not ``bool``); else raise.
+
+    Rejects booleans, floats, strings, zero, and negatives -- so a tick interval
+    can never be zero (which would cause a modulo-by-zero) and a cell size can
+    never be a non-integer or non-positive value.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise GeometryVisualizationError(
+            f"{name} must be a positive integer, got {value!r}")
+    if value <= 0:
+        raise GeometryVisualizationError(
+            f"{name} must be a positive integer, got {value!r}")
+    return value
+
+
+def _validate_target_positions(target_positions, n: int) -> list[int]:
+    """Validate and de-duplicate 1-based target positions.
+
+    Each target must be an actual ``int`` (booleans and floats are rejected --
+    ``2.8`` is never truncated to ``2``) within ``1..n``; an out-of-range target
+    is an error, never silently dropped. Repeated valid targets are de-duplicated
+    and returned in a deterministic (ascending) order, so each unique position is
+    marked once per axis.
+    """
+    seen: set[int] = set()
+    unique: list[int] = []
+    for t in target_positions:
+        if isinstance(t, bool) or not isinstance(t, int):
+            raise GeometryVisualizationError(
+                f"target position must be an integer, got {t!r}")
+        if t < 1 or t > n:
+            raise GeometryVisualizationError(
+                f"target position {t} is outside the valid 1-based range "
+                f"1..{n}")
+        if t not in seen:
+            seen.add(t)
+            unique.append(t)
+    return sorted(unique)
+
+
+def _validate_contact_map_shape(contact_map: CAContactMap) -> None:
+    """Validate the stored shape of a :class:`CAContactMap` before rendering.
+
+    ``len(residues)`` must equal ``n_positions``, there must be exactly
+    ``n_positions`` rows, and every row must have exactly ``n_positions`` cells.
+    A clear error is raised for any inconsistency rather than leaking an
+    ``IndexError`` from the render loop. Contacts/distances are not recomputed.
+    """
+    n = contact_map.n_positions
+    if len(contact_map.residues) != n:
+        raise GeometryVisualizationError(
+            f"inconsistent contact map: n_positions={n} but "
+            f"len(residues)={len(contact_map.residues)}")
+    if len(contact_map.values) != n:
+        raise GeometryVisualizationError(
+            f"inconsistent contact map: n_positions={n} but there are "
+            f"{len(contact_map.values)} rows")
+    for i, row in enumerate(contact_map.values):
+        if len(row) != n:
+            raise GeometryVisualizationError(
+                f"inconsistent contact map: row {i} has {len(row)} cells, "
+                f"expected {n}")
+
+
 def render_contact_map_svg(
     contact_map: CAContactMap,
     output_path: Union[str, Path],
@@ -208,10 +281,24 @@ def render_contact_map_svg(
     diagonal. The SVG is self-contained (no JavaScript, no external assets) and
     is valid XML. Cell classes -- contact / valid non-contact / missing Cα /
     excluded near-diagonal band -- are shown by color *and* named in the legend.
+
+    Input validation (all checked before any file is written):
+    ``cell`` and, when given, ``tick_interval`` must be positive integers
+    (booleans, floats, strings, zero, and negatives are rejected). Each entry of
+    ``target_positions`` must be an integer in ``1..n_positions`` (never silently
+    truncated or dropped); repeated targets are de-duplicated deterministically.
+    The ``contact_map`` must be internally consistent (``n_positions`` residues
+    and an ``n_positions`` x ``n_positions`` value grid). A violation raises
+    :class:`GeometryVisualizationError`; no output directory or file is created.
     """
+    # Validate every input before computing geometry or touching the filesystem,
+    # so an invalid call never creates a directory or a partial file.
+    _validate_contact_map_shape(contact_map)
     n = contact_map.n_positions
-    positions = [r.sequence_position for r in contact_map.residues]
-    targets = sorted(set(int(p) for p in target_positions))
+    _require_positive_int(cell, "cell")
+    if tick_interval is not None:
+        _require_positive_int(tick_interval, "tick_interval")
+    targets = _validate_target_positions(target_positions, n)
     if tick_interval is None:
         tick_interval = 5 if n <= 60 else 10
 

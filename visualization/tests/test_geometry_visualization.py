@@ -20,6 +20,8 @@ from visualization.structure_loader import (
     Atom, Residue, ResidueId, Chain, Structure, load_structure,
 )
 from visualization.structure_geometry import (
+    ResidueCoordinate,
+    CAContactMap,
     compute_ca_distance_matrix,
     compute_ca_contact_map,
     ca_neighborhoods,
@@ -28,6 +30,7 @@ from visualization.py3dmol_viewer import StructureViewer, ViewerError
 from visualization.geometry_visualization import (
     visualize_geometry,
     render_contact_map_svg,
+    GeometryVisualizationError,
 )
 
 _HERE = Path(__file__).resolve().parent
@@ -376,6 +379,140 @@ class TestCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             r = self._run(["--min-separation", "0", "--out-dir", td])
         self.assertNotEqual(r.returncode, 0)
+
+
+# --------------------------------------------------------------------------- #
+# F. SVG renderer input validation (phase 4B.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestSvgRendererValidation(unittest.TestCase):
+    def _cm(self, n=5):
+        return _contact_map([(float(i), 0.0, 0.0) for i in range(n)],
+                            cutoff=8.0, min_separation=2)
+
+    def _render_expect_error(self, cm, **kw):
+        """Render into a fresh, non-existent nested path; assert the call raises
+        and leaves neither the file nor its directory behind."""
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "cm.svg"
+        with self.assertRaises(GeometryVisualizationError):
+            render_contact_map_svg(cm, out, **kw)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+    def test_cell_zero(self):
+        self._render_expect_error(self._cm(), cell=0)
+
+    def test_cell_negative(self):
+        self._render_expect_error(self._cm(), cell=-4)
+
+    def test_cell_float(self):
+        self._render_expect_error(self._cm(), cell=10.0)
+
+    def test_cell_bool(self):
+        self._render_expect_error(self._cm(), cell=True)
+
+    def test_tick_interval_zero(self):
+        # Must not reach a modulo-by-zero inside the renderer.
+        self._render_expect_error(self._cm(), tick_interval=0)
+
+    def test_tick_interval_negative(self):
+        self._render_expect_error(self._cm(), tick_interval=-2)
+
+    def test_tick_interval_float(self):
+        self._render_expect_error(self._cm(), tick_interval=5.0)
+
+    def test_tick_interval_bool(self):
+        self._render_expect_error(self._cm(), tick_interval=True)
+
+    def test_tick_interval_none_preserved(self):
+        # The automatic default still applies when tick_interval is None.
+        td = tempfile.mkdtemp()
+        out = render_contact_map_svg(self._cm(), Path(td) / "cm.svg",
+                                     tick_interval=None)
+        self.assertTrue(out.exists())
+
+    def test_target_float_rejected(self):
+        self._render_expect_error(self._cm(), target_positions=[2.8])
+
+    def test_target_bool_rejected(self):
+        self._render_expect_error(self._cm(), target_positions=[True])
+
+    def test_target_zero_rejected(self):
+        self._render_expect_error(self._cm(), target_positions=[0])
+
+    def test_target_out_of_range_rejected(self):
+        self._render_expect_error(self._cm(n=5), target_positions=[6])
+
+    def test_target_not_silently_truncated(self):
+        # 2.8 must NOT be accepted as 2.
+        self._render_expect_error(self._cm(), target_positions=[2.8])
+
+    def test_duplicate_targets_rendered_once(self):
+        # Duplicates collapse to unique positions: 2 unique -> 2 triangles per
+        # axis (4) + 1 legend triangle = 5 polygons total.
+        td = tempfile.mkdtemp()
+        out = render_contact_map_svg(self._cm(n=6), Path(td) / "cm.svg",
+                                     target_positions=[2, 2, 5, 5, 2])
+        root = ET.parse(out).getroot()
+        polys = root.findall(f".//{_SVG_NS}polygon")
+        self.assertEqual(len(polys), 2 * 2 + 1)
+
+    def test_inconsistent_matrix_rows_rejected(self):
+        # A CAContactMap with the wrong number of rows must be rejected cleanly,
+        # not leak an IndexError from the render loop.
+        res = [ResidueCoordinate(i + 1, ResidueId("A", 10 + i), "A",
+                                 (float(i), 0.0, 0.0)) for i in range(3)]
+        bad = CAContactMap(chain_id="A", residues=res,
+                           values=[[False, False]],  # only 1 row, 2 cells
+                           cutoff=8.0, min_separation=2,
+                           missing_ca_positions=[])
+        self._render_expect_error(bad)
+
+    def test_inconsistent_residue_count_rejected(self):
+        res = [ResidueCoordinate(i + 1, ResidueId("A", 10 + i), "A",
+                                 (float(i), 0.0, 0.0)) for i in range(2)]
+        # values is 3x3 but only 2 residues -> n_positions (2) != rows (3).
+        bad = CAContactMap(chain_id="A", residues=res,
+                           values=[[False] * 3 for _ in range(3)],
+                           cutoff=8.0, min_separation=2,
+                           missing_ca_positions=[])
+        self._render_expect_error(bad)
+
+
+# --------------------------------------------------------------------------- #
+# G. CLI invalid input leaves no output directory (phase 4B.1)
+# --------------------------------------------------------------------------- #
+
+
+class TestCLINoOutputOnInvalid(unittest.TestCase):
+    def _run_expect_fail(self, args):
+        """Run the CLI with a fresh, non-existent out-dir; assert nonzero exit,
+        error text, and that no output directory or file was created."""
+        base = tempfile.mkdtemp()
+        out_dir = Path(base) / "should_not_exist"
+        r = subprocess.run(
+            [sys.executable, str(_CLI), "--out-dir", str(out_dir), *args],
+            cwd=str(_PROJECT_ROOT), capture_output=True, text=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(r.stderr.strip(), "expected a useful error message")
+        self.assertFalse(out_dir.exists(), "output directory must not be created")
+        self.assertEqual(list(Path(base).rglob("*")), [],
+                         "no HTML/SVG files should be written")
+
+    def test_invalid_neighborhood_cutoff(self):
+        self._run_expect_fail(["--neighborhood-cutoff", "0"])
+
+    def test_invalid_contact_cutoff(self):
+        self._run_expect_fail(["--contact-cutoff", "-1"])
+
+    def test_invalid_target_position(self):
+        self._run_expect_fail(["--positions", "9999"])
+
+    def test_invalid_chain(self):
+        self._run_expect_fail(["--chain", "Z"])
 
 
 # Helper: export a viewer to HTML text in a temp dir (phase 4B markers).
