@@ -39,6 +39,8 @@ from .structure_loader import Structure, structure_to_pdb
 from .structure_geometry import (
     CADistanceMatrix,
     CAContactMap,
+    NeighborhoodResult,
+    Neighbor,
     DEFAULT_CONTACT_CUTOFF,
     DEFAULT_MIN_SEPARATION,
     DEFAULT_TARGET_POSITIONS,
@@ -75,12 +77,65 @@ _PDB_SCRIPT_ID = "gb1-pdb-model"
 # --------------------------------------------------------------------------- #
 
 
+def _is_real_int(value) -> bool:
+    """True only for a genuine ``int`` (booleans are rejected)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_real_number(value) -> bool:
+    """True only for a genuine ``int``/``float`` (booleans rejected)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _require_finite_positive_number(value, name: str) -> None:
+    if not _is_real_number(value) or not math.isfinite(value) or value <= 0:
+        raise GeometryVisualizationError(
+            f"{name} must be a finite positive number, got {value!r}")
+
+
+def _require_positive_int_strict(value, name: str) -> None:
+    if not _is_real_int(value) or value <= 0:
+        raise GeometryVisualizationError(
+            f"{name} must be a positive integer, got {value!r}")
+
+
+def _require_bool(value, name: str) -> None:
+    if not isinstance(value, bool):
+        raise GeometryVisualizationError(
+            f"{name} must be a boolean, got {value!r}")
+
+
+def _require_real_int(value, name: str) -> None:
+    if not _is_real_int(value):
+        raise GeometryVisualizationError(
+            f"{name} must be an integer, got {value!r}")
+
+
+def _validate_missing_list(positions, expected: set, label: str) -> None:
+    """``positions`` must be a list of genuine ints, without duplicates, equal as
+    a set to ``expected`` (the positions whose Cα coordinate is None)."""
+    if not isinstance(positions, (list, tuple)):
+        raise GeometryVisualizationError(
+            f"{label} must be a list, got {type(positions).__name__}")
+    for p in positions:
+        if not _is_real_int(p):
+            raise GeometryVisualizationError(
+                f"{label} contains a non-integer entry {p!r}")
+    if len(positions) != len(set(positions)):
+        raise GeometryVisualizationError(f"{label} contains duplicate positions")
+    if set(positions) != expected:
+        raise GeometryVisualizationError(
+            f"{label} {sorted(positions)} disagrees with the residue coordinate "
+            f"records {sorted(expected)}")
+
+
 def _validate_geometry_consistency(
     structure: Structure,
     chain: str,
     distance_matrix: CADistanceMatrix,
     contact_map: CAContactMap,
     neighborhoods,
+    targets,
 ) -> None:
     """Fail with :class:`GeometryVisualizationError` if the supplied geometry
     objects do not all describe the same chain of the same structure.
@@ -138,10 +193,9 @@ def _validate_geometry_consistency(
             f"distance matrix is not {n}×{n}")
     expected_missing = {rc.sequence_position for rc in dm_res
                         if rc.coordinates is None}
-    if set(distance_matrix.missing_ca_positions) != expected_missing:
-        raise GeometryVisualizationError(
-            "distance_matrix.missing_ca_positions disagrees with the residue "
-            "coordinate records")
+    _validate_missing_list(distance_matrix.missing_ca_positions,
+                           expected_missing,
+                           "distance_matrix.missing_ca_positions")
     has_ca = [rc.coordinates is not None for rc in dm_res]
     for i in range(n):
         for j in range(n):
@@ -186,10 +240,12 @@ def _validate_geometry_consistency(
                 f"contact-map residue at position {idx + 1} "
                 f"({cm_res[idx].residue_id}) disagrees with the distance matrix "
                 f"({dm_res[idx].residue_id})")
-    if set(contact_map.missing_ca_positions) != expected_missing:
-        raise GeometryVisualizationError(
-            "contact_map.missing_ca_positions disagrees with the residue "
-            "coordinate records")
+    _validate_missing_list(contact_map.missing_ca_positions, expected_missing,
+                           "contact_map.missing_ca_positions")
+    # Strict contact-map parameter types.
+    _require_finite_positive_number(contact_map.cutoff, "contact_map.cutoff")
+    _require_positive_int_strict(contact_map.min_separation,
+                                 "contact_map.min_separation")
     cutoff = contact_map.cutoff
     min_sep = contact_map.min_separation
     cvals = contact_map.values
@@ -199,29 +255,55 @@ def _validate_geometry_consistency(
         for j in range(n):
             d = values[i][j]
             c = cvals[i][j]
+            # Cells must be exactly True / False / None -- integer 0/1 are not
+            # accepted as boolean substitutes (identity, not equality).
+            if c is not True and c is not False and c is not None:
+                raise GeometryVisualizationError(
+                    f"contact[{i + 1}][{j + 1}] = {c!r} is not exactly True, "
+                    f"False, or None")
             if d is None:
                 expected = None
             elif abs(i - j) < min_sep:
                 expected = False
             else:
                 expected = d <= cutoff
-            if c != expected:
+            if c is not expected:
                 raise GeometryVisualizationError(
                     f"contact[{i + 1}][{j + 1}] = {c!r} disagrees with the "
                     f"distance ({d!r}), cutoff {cutoff}, and min separation "
                     f"{min_sep} (expected {expected!r})")
 
     # --- Neighborhoods <-> distance matrix --------------------------------- #
-    seen_targets: set[int] = set()
+    # Object types and scalar parameters are validated before any attribute is
+    # read or any matrix cell is indexed, so a malformed record raises a clear
+    # GeometryVisualizationError rather than a leaked TypeError/IndexError. The
+    # expected neighbor set is derived from the supplied matrix only (no
+    # recomputation), so both missing and unexpected neighbors are rejected.
+    seen_targets: list[int] = []
+    cutoffs_seen: set = set()
+    seps_seen: set = set()
     for nr in neighborhoods:
-        p = nr.target_position
-        if p in seen_targets:
+        if not isinstance(nr, NeighborhoodResult):
             raise GeometryVisualizationError(
-                f"duplicate neighborhood result for target position {p}")
-        seen_targets.add(p)
+                f"neighborhood result must be a NeighborhoodResult, got "
+                f"{type(nr).__name__}")
+        p = nr.target_position
+        _require_real_int(p, "neighborhood target_position")
         if p < 1 or p > n:
             raise GeometryVisualizationError(
                 f"neighborhood target position {p} is outside 1..{n}")
+        if p in seen_targets:
+            raise GeometryVisualizationError(
+                f"duplicate neighborhood result for target position {p}")
+        seen_targets.append(p)
+        _require_finite_positive_number(nr.cutoff, f"neighborhood({p}).cutoff")
+        _require_positive_int_strict(nr.min_separation,
+                                     f"neighborhood({p}).min_separation")
+        _require_bool(nr.target_ca_missing,
+                      f"neighborhood({p}).target_ca_missing")
+        cutoffs_seen.add(nr.cutoff)
+        seps_seen.add(nr.min_separation)
+
         trec = dm_res[p - 1]
         if nr.target_residue_id != trec.residue_id:
             raise GeometryVisualizationError(
@@ -237,11 +319,22 @@ def _validate_geometry_consistency(
                 f"distance-matrix coordinate record")
         n_cutoff = nr.cutoff
         n_sep = nr.min_separation
+
+        supplied_positions: list[int] = []
         for nb in nr.neighbors:
+            if not isinstance(nb, Neighbor):
+                raise GeometryVisualizationError(
+                    f"neighbor of target {p} must be a Neighbor, got "
+                    f"{type(nb).__name__}")
             q = nb.sequence_position
+            _require_real_int(q, f"neighbor sequence_position (target {p})")
             if q < 1 or q > n:
                 raise GeometryVisualizationError(
                     f"neighbor position {q} of target {p} is outside 1..{n}")
+            if q in supplied_positions:
+                raise GeometryVisualizationError(
+                    f"duplicate neighbor position {q} for target {p}")
+            supplied_positions.append(q)
             qrec = dm_res[q - 1]
             if nb.residue_id != qrec.residue_id:
                 raise GeometryVisualizationError(
@@ -251,6 +344,11 @@ def _validate_geometry_consistency(
                 raise GeometryVisualizationError(
                     f"neighbor {q} of target {p}: amino acid {nb.amino_acid!r} "
                     f"!= distance-matrix {qrec.amino_acid!r}")
+            if not _is_real_number(nb.distance) \
+                    or not math.isfinite(nb.distance) or nb.distance < 0:
+                raise GeometryVisualizationError(
+                    f"neighbor {q} of target {p}: distance {nb.distance!r} is "
+                    f"not a finite, non-negative number")
             d = values[p - 1][q - 1]
             if d is None or nb.distance != d:
                 raise GeometryVisualizationError(
@@ -264,6 +362,38 @@ def _validate_geometry_consistency(
                 raise GeometryVisualizationError(
                     f"neighbor {q} of target {p} has distance {d} beyond its "
                     f"cutoff {n_cutoff}")
+
+        # Completeness: every eligible neighbor must be present and no extra one.
+        expected_neighbors: set = set()
+        if not nr.target_ca_missing:
+            for q in range(1, n + 1):
+                if q == p or abs(p - q) < n_sep:
+                    continue
+                dq = values[p - 1][q - 1]
+                if dq is not None and dq <= n_cutoff:
+                    expected_neighbors.add(q)
+        supplied_set = set(supplied_positions)
+        if supplied_set != expected_neighbors:
+            missing = sorted(expected_neighbors - supplied_set)
+            extra = sorted(supplied_set - expected_neighbors)
+            raise GeometryVisualizationError(
+                f"neighborhood for target {p} is incomplete or has unexpected "
+                f"entries: missing {missing}, unexpected {extra}")
+
+    # Every result in one request must use the same cutoff / min separation.
+    if len(cutoffs_seen) > 1:
+        raise GeometryVisualizationError(
+            f"neighborhood results use inconsistent cutoffs "
+            f"{sorted(cutoffs_seen)}")
+    if len(seps_seen) > 1:
+        raise GeometryVisualizationError(
+            f"neighborhood results use inconsistent minimum separations "
+            f"{sorted(seps_seen)}")
+    # Targets must match the requested positions exactly (unique set).
+    if sorted(seen_targets) != sorted(set(targets)):
+        raise GeometryVisualizationError(
+            f"neighborhood targets {sorted(seen_targets)} do not match the "
+            f"requested target positions {sorted(set(targets))}")
 
 
 # --------------------------------------------------------------------------- #
@@ -393,13 +523,17 @@ def _interactive_matrix_svg(
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" id="gb1-matrix-svg" '
         f'width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
-        f'role="grid" aria-label="C-alpha contact map; select a cell to '
+        f'role="grid" aria-rowcount="{n}" aria-colcount="{n}" '
+        f'aria-label="C-alpha contact map; select a cell to '
         f'inspect a residue pair" font-family="sans-serif">',
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
     ]
-    # Cells (interactive). Event handling is delegated to the container in JS
-    # (no inline event attributes), so no executable strings are interpolated.
+    # Cells (interactive) are grouped into ARIA rows. Event handling is delegated
+    # to the <svg> container in JS (events bubble through the row <g>), so the row
+    # grouping does not break mouse or keyboard handlers and no executable strings
+    # are interpolated.
     for i in range(n):
+        parts.append(f'<g role="row" aria-rowindex="{i + 1}">')
         for j in range(n):
             cls = _cell_class(contact_map, i, j)
             fill = _CLASS_FILL[cls]
@@ -411,9 +545,10 @@ def _interactive_matrix_svg(
                 f'data-j="{j + 1}" x="{X(j)}" y="{Y(i)}" width="{cell}" '
                 f'height="{cell}" fill="{fill}" stroke="{_SVG_GRID}" '
                 f'stroke-width="0.25" tabindex="{tabindex}" role="gridcell" '
-                f'aria-selected="false" '
+                f'aria-colindex="{j + 1}" aria-selected="false" '
                 f'aria-label="positions {i + 1} and {j + 1}"></rect>'
             )
+        parts.append('</g>')
     parts.append(f'<rect x="{x0}" y="{y0}" width="{matrix}" height="{matrix}" '
                  f'fill="none" stroke="#888" stroke-width="1" '
                  f'pointer-events="none"/>')
@@ -725,8 +860,18 @@ _PAGE_JS = r"""
     else if (key === "ArrowDown") { di = 1; }
     else if (key === "ArrowLeft") { dj = -1; }
     else if (key === "ArrowRight") { dj = 1; }
-    else if (key === "Home") { evt.preventDefault(); setRovingFocus(1, 1, true); return; }
-    else if (key === "End") { evt.preventDefault(); setRovingFocus(N, N, true); return; }
+    else if (key === "Home") {
+      evt.preventDefault();
+      if (evt.ctrlKey) { setRovingFocus(1, 1, true); }      // grid start
+      else { setRovingFocus(c.i, 1, true); }                 // row start
+      return;
+    }
+    else if (key === "End") {
+      evt.preventDefault();
+      if (evt.ctrlKey) { setRovingFocus(N, N, true); }       // grid end
+      else { setRovingFocus(c.i, N, true); }                 // row end
+      return;
+    }
     else { return; }
     evt.preventDefault();
     setRovingFocus(c.i + di, c.j + dj, true);
@@ -816,6 +961,11 @@ def render_geometry_explorer(
         raise GeometryVisualizationError(
             "structure must be a parsed Structure instance")
 
+    # Materialize the neighborhoods iterable ONCE into a stable sequence, so a
+    # generator is consumed a single time and the exact same objects are reused
+    # for validation, data assembly, and the report.
+    neighborhoods = list(neighborhoods)
+
     # --- validation (before any filesystem work) ---------------------------- #
     _validate_contact_map_shape(contact_map)
     _require_positive_int(cell, "cell")
@@ -834,18 +984,13 @@ def render_geometry_explorer(
             f"{contact_map.chain_id!r}")
 
     targets = _validate_target_positions(target_positions, n)
-    # Confirm the supplied neighborhoods cover exactly the requested targets.
-    nbh_positions = sorted({nr.target_position for nr in neighborhoods})
-    if nbh_positions != targets:
-        raise GeometryVisualizationError(
-            f"neighborhoods cover positions {nbh_positions}, but target "
-            f"positions are {targets}; pass neighborhoods for the same targets")
 
     # Deep consistency check: the Structure, distance matrix, contact map, and
-    # neighborhoods must all describe the same chain of the same structure.
-    # Pure comparison -- no geometry is recomputed (single-calculation invariant).
+    # neighborhoods must all describe the same chain of the same structure, with
+    # strict scalar/object-type validation and neighbor completeness. Pure
+    # comparison -- no geometry is recomputed (single-calculation invariant).
     _validate_geometry_consistency(structure, chain, distance_matrix,
-                                   contact_map, neighborhoods)
+                                   contact_map, neighborhoods, targets)
 
     if tick_interval is None:
         tick_interval = 5 if n <= 60 else 10
