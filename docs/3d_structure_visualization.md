@@ -843,13 +843,21 @@ and never creates an output directory or a partial file:
    finite numbers. `values` must be an N×N sequence of row sequences, and the
    missing-coordinate lists duplicate-free integer sequences. A `None` row, a
    missing residues collection, or a non-`ResidueCoordinate` entry is rejected
-   rather than leaking a native exception.
-4. **Neighborhoods iterable.** A valid iterable (including a generator) is
-   materialized exactly once and reused for validation, rendering, and the
-   report; `None`, a non-iterable, a string, or bytes is rejected. Inside each
-   `NeighborhoodResult`, the `neighbors` collection itself must be a list/tuple —
-   `None`, a string, or a dict is rejected, never silently coerced to an empty
-   list.
+   rather than leaking a native exception. Each `ResidueId`'s internal fields
+   are validated too (phase 4C.4): `chain_id` a string, `seq_num` a genuine int
+   (not bool/float/str/`None`), `insertion_code` a string obeying the
+   one-character PDB-field contract — so a class-valid but field-malformed
+   identifier cannot later crash in `icode_clean`/`__str__` (`None.strip()`) or
+   PDB serialization.
+4. **Neighborhoods and target-positions iterables.** A valid iterable (including
+   a generator) is materialized exactly once and reused for validation,
+   rendering, and the report; `None`, a non-iterable, a string, or bytes is
+   rejected (only the expected iteration `TypeError` is caught, never arbitrary
+   errors). Inside each `NeighborhoodResult`, the `neighbors` collection itself
+   must be a list/tuple — `None`, a string, or a dict is rejected, never silently
+   coerced to an empty list. `target_positions` is hardened the same way (phase
+   4C.4) and still rejects boolean/float/out-of-range entries, de-duplicates, and
+   sorts deterministically.
 5. A **missing requested chain** (`Structure.get_chain` raising
    `StructureParseError`) is normalized to `GeometryVisualizationError` at the
    boundary, preserving the original exception as its cause. No broad

@@ -1155,6 +1155,167 @@ class TestPublicApiInputContract(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# H4. Phase 4C.4 — ResidueId field & target-position iterable boundary closure
+# --------------------------------------------------------------------------- #
+
+
+class TestResidueIdFieldValidation(unittest.TestCase):
+    """A ResidueId that passes the class check but carries a malformed internal
+    field (None/str/float/bool seq_num, non-string chain/icode, multi-char icode)
+    must raise GeometryVisualizationError -- not later crash in
+    ``icode_clean``/``__str__`` (``None.strip()``) or PDB serialization -- and
+    must leave no output directory or partial file. The malformed field, not an
+    unrelated identity mismatch, is the reason each case is rejected."""
+
+    def _good(self):
+        st = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=10)
+        dm, cm, nbh = _geometry(st, positions=(1, 3), min_separation=1)
+        return st, dm, cm, list(nbh)
+
+    def _reject_with_rid(self, bad_rid):
+        # Corrupt only the distance-matrix record's residue_id at position 1;
+        # everything else stays internally consistent, so the identifier field
+        # is the sole cause of rejection (record validation runs first).
+        st, dm, cm, nbh = self._good()
+        res = list(dm.residues)
+        res[0] = dataclasses.replace(res[0], residue_id=bad_rid)
+        dm2 = dataclasses.replace(dm, residues=res)
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(st, "A", dm2, cm, nbh,
+                                     target_positions=[1, 3], output_path=out)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+    def test_chain_id_none(self):
+        self._reject_with_rid(ResidueId(None, 10, " "))
+
+    def test_chain_id_non_string(self):
+        self._reject_with_rid(ResidueId(1, 10, " "))
+
+    def test_seq_num_none(self):
+        self._reject_with_rid(ResidueId("A", None, " "))
+
+    def test_seq_num_string(self):
+        self._reject_with_rid(ResidueId("A", "10", " "))
+
+    def test_seq_num_bool(self):
+        self._reject_with_rid(ResidueId("A", True, " "))
+
+    def test_seq_num_float(self):
+        self._reject_with_rid(ResidueId("A", 10.0, " "))
+
+    def test_insertion_code_none(self):
+        self._reject_with_rid(ResidueId("A", 10, None))
+
+    def test_insertion_code_non_string(self):
+        self._reject_with_rid(ResidueId("A", 10, 1))
+
+    def test_insertion_code_too_long(self):
+        self._reject_with_rid(ResidueId("A", 10, "AB"))
+
+    def test_valid_insertion_code_succeeds(self):
+        # A genuinely valid single-character insertion code survives end-to-end.
+        st = _structure([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0)],
+                        start=12, icodes=[" ", "A", "B"])
+        dm, cm, nbh = _geometry(st, positions=(1,), min_separation=1)
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        report = render_geometry_explorer(st, "A", dm, cm, list(nbh),
+                                          target_positions=[1], output_path=out)
+        self.assertTrue(out.exists())
+        data = _data_block(out.read_text())
+        self.assertEqual(data["residues"][1]["rid"], "A/13A")
+        self.assertEqual(data["residues"][2]["rid"], "A/14B")
+        self.assertEqual(report["polymer_length"], 3)
+
+
+class TestTargetPositionBoundary(unittest.TestCase):
+    """The public target_positions boundary accepts any valid iterable of genuine
+    ints (generators included), materialized exactly once, and rejects
+    None/non-iterable/str/bytes and bool/float/out-of-range entries with
+    GeometryVisualizationError while preserving de-duplication, deterministic
+    sorting, and 1-based indexing."""
+
+    def _good(self, positions=(1, 3)):
+        st = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=10)
+        dm, cm, nbh = _geometry(st, positions=positions, min_separation=1)
+        return st, dm, cm, list(nbh)
+
+    def _reject(self, target_positions, positions=(1, 3)):
+        st, dm, cm, nbh = self._good(positions)
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(st, "A", dm, cm, nbh,
+                                     target_positions=target_positions,
+                                     output_path=out)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+    def test_none(self):
+        self._reject(None)
+
+    def test_non_iterable_integer(self):
+        self._reject(5)
+
+    def test_string(self):
+        self._reject("13")
+
+    def test_bytes(self):
+        self._reject(b"13")
+
+    def test_boolean_entry(self):
+        self._reject([True, 3])
+
+    def test_float_entry(self):
+        self._reject([1.0, 3])
+
+    def test_out_of_range_entry(self):
+        self._reject([1, 99])
+
+    def test_valid_generator_consumed_once(self):
+        st, dm, cm, nbh = self._good()
+        calls = {"n": 0}
+
+        def gen():
+            calls["n"] += 1
+            yield 1
+            yield 3
+
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        report = render_geometry_explorer(st, "A", dm, cm, nbh,
+                                          target_positions=gen(),
+                                          output_path=out)
+        self.assertTrue(out.exists())
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(report["target_positions"], [1, 3])
+
+    def test_duplicates_deduplicate_deterministically(self):
+        st, dm, cm, nbh = self._good()
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        report = render_geometry_explorer(st, "A", dm, cm, nbh,
+                                          target_positions=[1, 3, 1, 3, 1],
+                                          output_path=out)
+        self.assertEqual(report["target_positions"], [1, 3])
+
+    def test_reordered_values_deterministic_output(self):
+        st, dm, cm, nbh = self._good()
+        td1 = tempfile.mkdtemp()
+        td2 = tempfile.mkdtemp()
+        out1 = Path(td1) / "e.html"
+        out2 = Path(td2) / "e.html"
+        render_geometry_explorer(st, "A", dm, cm, list(nbh),
+                                 target_positions=[1, 3], output_path=out1)
+        render_geometry_explorer(st, "A", dm, cm, list(nbh),
+                                 target_positions=[3, 1], output_path=out2)
+        self.assertEqual(out1.read_text(), out2.read_text())
+
+
+# --------------------------------------------------------------------------- #
 # I. Fix B — graceful degradation when 3Dmol.js is unavailable
 # --------------------------------------------------------------------------- #
 

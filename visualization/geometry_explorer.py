@@ -141,6 +141,33 @@ def _require_sequence(value, name: str) -> None:
             f"{name} must be a list or tuple, got {type(value).__name__}")
 
 
+def _validate_residue_id(rid, name: str) -> None:
+    """Validate a :class:`ResidueId`'s internal fields.
+
+    Passing the ``isinstance`` class check is not enough: a ResidueId built with
+    a ``None`` insertion code or a non-integer ``seq_num`` would later crash in
+    ``icode_clean``/``__str__`` (``None.strip()``) or during PDB serialization
+    (``TypeError`` on the number). The fields are validated here so a malformed
+    caller-supplied identifier raises :class:`GeometryVisualizationError`
+    instead. Strings, floats, booleans, and ``None`` are never coerced into a
+    valid identifier.
+    """
+    if not isinstance(rid.chain_id, str):
+        raise GeometryVisualizationError(
+            f"{name}.chain_id must be a string, got "
+            f"{type(rid.chain_id).__name__}")
+    _require_real_int(rid.seq_num, f"{name}.seq_num")
+    if not isinstance(rid.insertion_code, str):
+        raise GeometryVisualizationError(
+            f"{name}.insertion_code must be a string, got "
+            f"{type(rid.insertion_code).__name__}")
+    # One-character PDB insertion-code field (a single column; " " means none).
+    if len(rid.insertion_code) > 1:
+        raise GeometryVisualizationError(
+            f"{name}.insertion_code {rid.insertion_code!r} is not a valid "
+            f"one-character PDB insertion code")
+
+
 def _validate_residue_coordinate(rc, name: str) -> None:
     """Validate one :class:`ResidueCoordinate` record's types and fields before
     any attribute is trusted downstream."""
@@ -152,6 +179,7 @@ def _validate_residue_coordinate(rc, name: str) -> None:
         raise GeometryVisualizationError(
             f"{name}.residue_id must be a ResidueId, got "
             f"{type(rc.residue_id).__name__}")
+    _validate_residue_id(rc.residue_id, f"{name}.residue_id")
     if not (isinstance(rc.amino_acid, str) and len(rc.amino_acid) == 1
             and rc.amino_acid.isalpha()):
         raise GeometryVisualizationError(
@@ -1125,7 +1153,19 @@ def render_geometry_explorer(
             "neighborhoods must be an iterable of NeighborhoodResult objects"
         ) from exc
 
-    # 5. Target positions.
+    # 5. Target positions: materialize the iterable ONCE (generators allowed),
+    #    rejecting None, a non-iterable, a string, or bytes, then hand the
+    #    materialized sequence to the existing per-entry validator (which rejects
+    #    booleans/floats/out-of-range entries, de-duplicates, and sorts).
+    if target_positions is None or isinstance(target_positions, (str, bytes)):
+        raise GeometryVisualizationError(
+            "target_positions must be an iterable of integer positions")
+    try:
+        target_positions = list(target_positions)
+    except TypeError as exc:
+        raise GeometryVisualizationError(
+            "target_positions must be an iterable of integer positions"
+        ) from exc
     targets = _validate_target_positions(target_positions, n)
 
     # 6. Deep consistency check: the Structure, distance matrix, contact map, and
