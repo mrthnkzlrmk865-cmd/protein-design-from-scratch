@@ -670,3 +670,133 @@ separations) is tested in `test_structure_geometry.py`.
 - The views describe one supplied reference structure (GB1 1PGB only in this
   project); they perform no design, docking, mutation ranking, or binding
   prediction.
+
+## 11. Interactive geometry explorer (phase 4C)
+
+Phase 4C joins the 2D contact map and the 3D structure in **one interactive
+HTML document**. Selecting a residue pair `(i, j)` in the 2D matrix highlights
+those two residues in the 3D view and shows their identifiers and Cα distance.
+The module is `visualization/geometry_explorer.py`
+(`render_geometry_explorer(...)`), and the CLI is `scripts/open_gb1_explorer.py`.
+
+> **Scientific interpretation (binding on this section).** Selecting two nearby
+> Cα atoms in this explorer shows only their spatial geometry in the supplied
+> reference structure. It does not establish a chemical interaction, binding,
+> affinity, molecular recognition, stability, folding, function, or therapeutic
+> relevance. The explorer is a visualization and data-inspection tool — not a
+> protein-design or binding-prediction system.
+
+### Single-calculation architecture
+
+Geometry is computed **exactly once** and then rendered. The CLI (and
+`render_geometry_explorer`) load the structure once, select the chain once, and
+compute the Cα distance matrix, the contact map, and the target neighborhoods
+once each; those exact objects are handed to the renderers. The Phase 4B
+viewer was refactored so `visualize_geometry()` delegates to an internal
+`_build_geometry_view(structure, chain, distance_matrix, neighborhoods, ...)`
+that consumes precomputed results — the public `visualize_geometry()` API is
+unchanged and still computes its geometry once. Nothing is recomputed in the
+rendering layer, and **no distances or contacts are recomputed in JavaScript**;
+a call-counter regression test asserts one distance-matrix, one contact-map, and
+one neighborhood calculation per successful run.
+
+### Combined explorer architecture
+
+One responsive page (it reflows on smaller screens) with:
+
+- a **left 3D panel** built with the documented 3Dmol.js client API
+  (`$3Dmol.createViewer`), fed the parser's normalized PDB
+  (`structure_to_pdb`), exposing a stable `window.gb1Explorer` handle
+  (`{ viewer, data, selectPair, resetSelection }`) that the tests assert;
+- a **right interactive 2D contact map** (inline SVG);
+- a **pair-detail panel** below.
+
+The standalone Phase 4B SVG (`render_contact_map_svg`) and 3D viewer
+(`visualize_geometry`) continue to work unchanged.
+
+### 2D → 3D pair selection
+
+Every valid matrix cell is selectable by mouse or keyboard (Enter/Space; cells
+are focusable with ARIA labels and visible focus styling). On hover a tooltip
+shows the position pair, both amino acids, both `ResidueId`s, the Cα distance
+(or “N/A”), and the contact classification. On click the cell, the detail panel,
+and the 3D selection update together; the symmetric cell `(j, i)` is kept in
+sync. Contact-map cell semantics are exactly Phase 4B's — `True` contact,
+`False` valid non-contact, `None` missing Cα — with the excluded near-diagonal
+band recovered from `min_separation`; a missing measurement is never shown as a
+non-contact.
+
+### Position → ResidueId resolution
+
+Selection resolves polymer position `i` through the supplied
+`CADistanceMatrix.residues[i-1]` to its actual `ResidueId` and parser-selected
+Cα coordinates. The explorer never infers an identifier by arithmetic and never
+assumes `sequence_position == raw PDB residue number`.
+
+### 3D viewer synchronization
+
+The initial view preserves Phase 4B styling: cartoon/ribbon base, target
+residues in warm red with labels and larger Cα spheres, the neighborhood union
+in cool blue with smaller spheres. A selected pair adds two markers in a third,
+distinct color (green). Reset restores the baseline target/neighborhood styling
+without removing the base structure. Selecting an excluded or non-contact pair
+is allowed when both coordinates exist; highlighting a pair does not imply a
+biological interaction.
+
+### Pair detail panel
+
+Shows the selected polymer positions, actual residue identifiers, one-letter
+amino acids, the Cα distance (the unrounded Python value is the source of truth;
+only the display is rounded), the contact classification, whether the pair is
+excluded by the minimum sequence separation, and whether either Cα is missing.
+
+### Missing-coordinate behavior
+
+If one or both Cα atoms are missing, the panel shows the available residue
+details, identifies which coordinate is missing, and displays the distance as
+`N/A` — never zero or a fabricated value — and no sphere is drawn at a
+fabricated location. A same-residue diagonal selection `(i, i)` draws a single
+marker (no duplicates).
+
+### Safe serialization
+
+All geometry is serialized with `json.dumps` into a non-executed
+`<script type="application/json">` block (with `<`, `>`, `&` escaped to `\uXXXX`
+so no markup can break out), and the normalized PDB into a
+`<script type="text/plain">` block. The page reads them with `JSON.parse` /
+`textContent`, updates the DOM with `textContent` (never `innerHTML` of dynamic
+data), and XML-escapes SVG text. Output is deterministic for identical input.
+
+### CLI usage and outputs
+
+```
+python scripts/open_gb1_explorer.py
+```
+
+Defaults: `data/pdb_cache/1PGB.pdb`, chain A, targets 39/40/41/54, contact and
+neighborhood cutoffs 8.0 Å, minimum separation 4. Writes
+`outputs/geometry_explorer/gb1_explorer.html` (git-ignored). Arguments:
+`--structure`, `--chain`, `--positions`, `--contact-cutoff`,
+`--neighborhood-cutoff`, `--min-separation`, `--out-dir`. All inputs are
+validated (with the Phase 4B.1 rules) before the output directory is created; on
+invalid input the CLI exits non-zero with a message and writes no directory and
+no partial file.
+
+### CDN / offline and browser-testing limitations
+
+The 3D panel loads 3Dmol.js from `cdn.jsdelivr.net`, so the page is
+self-contained in data but **requires an internet connection to render the 3D
+structure — it is not fully offline**. The explorer's HTML/JS wiring and data
+block are verified by structural inspection and by parsing the embedded JSON;
+**no browser-level interaction test is run** (the CDN is not reachable from the
+test sandbox), so no claim is made that in-browser rendering or clicking was
+exercised.
+
+### Limitations
+
+- Visualization and data inspection only; Cα-only geometry; a contact or a
+  selected pair is a spatial distance threshold, not a chemical or biological
+  interaction.
+- Requires the 3Dmol.js CDN for 3D rendering (not fully offline).
+- GB1 1PGB reference only; no design, docking, mutation ranking, or binding
+  prediction.
