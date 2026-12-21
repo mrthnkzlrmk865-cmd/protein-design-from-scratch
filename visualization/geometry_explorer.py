@@ -30,6 +30,7 @@ self-contained in data but not fully offline.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Optional, Union
 from xml.sax.saxutils import escape
@@ -67,6 +68,202 @@ _SELECTED_COLOR = "#2CA02C"
 _VIEWER_DIV_ID = "gb1-viewer3d"
 _DATA_SCRIPT_ID = "gb1-geometry-data"
 _PDB_SCRIPT_ID = "gb1-pdb-model"
+
+
+# --------------------------------------------------------------------------- #
+# Consistency validation (Fix A) -- no geometry is recomputed here
+# --------------------------------------------------------------------------- #
+
+
+def _validate_geometry_consistency(
+    structure: Structure,
+    chain: str,
+    distance_matrix: CADistanceMatrix,
+    contact_map: CAContactMap,
+    neighborhoods,
+) -> None:
+    """Fail with :class:`GeometryVisualizationError` if the supplied geometry
+    objects do not all describe the same chain of the same structure.
+
+    This is a pure consistency check: it compares identities, coordinates, and
+    the already-stored classifications, and it re-derives contact *booleans*
+    from the supplied distances to confirm they agree. It never recomputes a
+    Euclidean distance and never calls a geometry-engine calculation function.
+    Residue identity always comes from the supplied ``ResidueCoordinate`` /
+    ``ResidueId`` objects, never from arithmetic on raw PDB numbers.
+    """
+    # --- Structure <-> distance matrix ------------------------------------- #
+    sel_chain = structure.get_chain(chain)  # StructureParseError if absent
+    polymer = sel_chain.polymer_residues()
+    dm_res = distance_matrix.residues
+    if len(polymer) != len(dm_res):
+        raise GeometryVisualizationError(
+            f"structure chain {chain!r} has {len(polymer)} polymer residues but "
+            f"the distance matrix describes {len(dm_res)}")
+    if distance_matrix.chain_id != chain:
+        raise GeometryVisualizationError(
+            f"distance matrix chain {distance_matrix.chain_id!r} != requested "
+            f"chain {chain!r}")
+
+    for idx, (residue, rc) in enumerate(zip(polymer, dm_res), start=1):
+        if rc.sequence_position != idx:
+            raise GeometryVisualizationError(
+                f"distance-matrix residue at index {idx} reports polymer "
+                f"position {rc.sequence_position}; residue order is inconsistent")
+        if residue.res_id != rc.residue_id:
+            raise GeometryVisualizationError(
+                f"position {idx}: structure residue {residue.res_id} != "
+                f"distance-matrix residue {rc.residue_id}")
+        if residue.one_letter != rc.amino_acid:
+            raise GeometryVisualizationError(
+                f"position {idx} ({rc.residue_id}): amino acid "
+                f"{residue.one_letter!r} != distance-matrix {rc.amino_acid!r}")
+        ca = residue.atom("CA")
+        if (ca is None) != (rc.coordinates is None):
+            raise GeometryVisualizationError(
+                f"position {idx} ({rc.residue_id}): Cα presence disagrees "
+                f"(structure {'has' if ca else 'lacks'} Cα, record "
+                f"{'has' if rc.coordinates else 'lacks'} coordinates)")
+        if ca is not None and rc.coordinates is not None:
+            if (ca.x, ca.y, ca.z) != tuple(rc.coordinates):
+                raise GeometryVisualizationError(
+                    f"position {idx} ({rc.residue_id}): Cα coordinates "
+                    f"{(ca.x, ca.y, ca.z)} != record {tuple(rc.coordinates)}")
+
+    # --- Distance matrix internal validity --------------------------------- #
+    n = len(dm_res)
+    values = distance_matrix.values
+    if len(values) != n or any(len(row) != n for row in values):
+        raise GeometryVisualizationError(
+            f"distance matrix is not {n}×{n}")
+    expected_missing = {rc.sequence_position for rc in dm_res
+                        if rc.coordinates is None}
+    if set(distance_matrix.missing_ca_positions) != expected_missing:
+        raise GeometryVisualizationError(
+            "distance_matrix.missing_ca_positions disagrees with the residue "
+            "coordinate records")
+    has_ca = [rc.coordinates is not None for rc in dm_res]
+    for i in range(n):
+        for j in range(n):
+            v = values[i][j]
+            both = has_ca[i] and has_ca[j]
+            if not both:
+                if v is not None:
+                    raise GeometryVisualizationError(
+                        f"distance[{i + 1}][{j + 1}] is {v!r} but a Cα is "
+                        f"missing; expected None")
+                continue
+            if v is None:
+                raise GeometryVisualizationError(
+                    f"distance[{i + 1}][{j + 1}] is None but both Cα are present")
+            if not isinstance(v, (int, float)) or isinstance(v, bool) \
+                    or not math.isfinite(v) or v < 0:
+                raise GeometryVisualizationError(
+                    f"distance[{i + 1}][{j + 1}] = {v!r} is not a finite, "
+                    f"non-negative number")
+            if values[j][i] != v:
+                raise GeometryVisualizationError(
+                    f"distance matrix is not symmetric at ({i + 1}, {j + 1})")
+        if has_ca[i] and values[i][i] != 0.0:
+            raise GeometryVisualizationError(
+                f"distance[{i + 1}][{i + 1}] = {values[i][i]!r}, expected 0.0")
+
+    # --- Contact map <-> distance matrix ----------------------------------- #
+    if contact_map.chain_id != chain:
+        raise GeometryVisualizationError(
+            f"contact map chain {contact_map.chain_id!r} != requested "
+            f"chain {chain!r}")
+    if contact_map.n_positions != n:
+        raise GeometryVisualizationError(
+            f"contact map has {contact_map.n_positions} positions, distance "
+            f"matrix has {n}")
+    cm_res = contact_map.residues
+    for idx in range(n):
+        if (cm_res[idx].residue_id != dm_res[idx].residue_id
+                or cm_res[idx].amino_acid != dm_res[idx].amino_acid
+                or cm_res[idx].sequence_position != dm_res[idx].sequence_position):
+            raise GeometryVisualizationError(
+                f"contact-map residue at position {idx + 1} "
+                f"({cm_res[idx].residue_id}) disagrees with the distance matrix "
+                f"({dm_res[idx].residue_id})")
+    if set(contact_map.missing_ca_positions) != expected_missing:
+        raise GeometryVisualizationError(
+            "contact_map.missing_ca_positions disagrees with the residue "
+            "coordinate records")
+    cutoff = contact_map.cutoff
+    min_sep = contact_map.min_separation
+    cvals = contact_map.values
+    if len(cvals) != n or any(len(row) != n for row in cvals):
+        raise GeometryVisualizationError(f"contact map is not {n}×{n}")
+    for i in range(n):
+        for j in range(n):
+            d = values[i][j]
+            c = cvals[i][j]
+            if d is None:
+                expected = None
+            elif abs(i - j) < min_sep:
+                expected = False
+            else:
+                expected = d <= cutoff
+            if c != expected:
+                raise GeometryVisualizationError(
+                    f"contact[{i + 1}][{j + 1}] = {c!r} disagrees with the "
+                    f"distance ({d!r}), cutoff {cutoff}, and min separation "
+                    f"{min_sep} (expected {expected!r})")
+
+    # --- Neighborhoods <-> distance matrix --------------------------------- #
+    seen_targets: set[int] = set()
+    for nr in neighborhoods:
+        p = nr.target_position
+        if p in seen_targets:
+            raise GeometryVisualizationError(
+                f"duplicate neighborhood result for target position {p}")
+        seen_targets.add(p)
+        if p < 1 or p > n:
+            raise GeometryVisualizationError(
+                f"neighborhood target position {p} is outside 1..{n}")
+        trec = dm_res[p - 1]
+        if nr.target_residue_id != trec.residue_id:
+            raise GeometryVisualizationError(
+                f"neighborhood target {p}: residue {nr.target_residue_id} != "
+                f"distance-matrix {trec.residue_id}")
+        if nr.target_amino_acid != trec.amino_acid:
+            raise GeometryVisualizationError(
+                f"neighborhood target {p}: amino acid {nr.target_amino_acid!r} "
+                f"!= distance-matrix {trec.amino_acid!r}")
+        if nr.target_ca_missing != (trec.coordinates is None):
+            raise GeometryVisualizationError(
+                f"neighborhood target {p}: target_ca_missing disagrees with the "
+                f"distance-matrix coordinate record")
+        n_cutoff = nr.cutoff
+        n_sep = nr.min_separation
+        for nb in nr.neighbors:
+            q = nb.sequence_position
+            if q < 1 or q > n:
+                raise GeometryVisualizationError(
+                    f"neighbor position {q} of target {p} is outside 1..{n}")
+            qrec = dm_res[q - 1]
+            if nb.residue_id != qrec.residue_id:
+                raise GeometryVisualizationError(
+                    f"neighbor {q} of target {p}: residue {nb.residue_id} != "
+                    f"distance-matrix {qrec.residue_id}")
+            if nb.amino_acid != qrec.amino_acid:
+                raise GeometryVisualizationError(
+                    f"neighbor {q} of target {p}: amino acid {nb.amino_acid!r} "
+                    f"!= distance-matrix {qrec.amino_acid!r}")
+            d = values[p - 1][q - 1]
+            if d is None or nb.distance != d:
+                raise GeometryVisualizationError(
+                    f"neighbor {q} of target {p}: reported distance "
+                    f"{nb.distance!r} != distance-matrix value {d!r}")
+            if abs(p - q) < n_sep:
+                raise GeometryVisualizationError(
+                    f"neighbor {q} of target {p} violates min separation "
+                    f"{n_sep}")
+            if d > n_cutoff:
+                raise GeometryVisualizationError(
+                    f"neighbor {q} of target {p} has distance {d} beyond its "
+                    f"cutoff {n_cutoff}")
 
 
 # --------------------------------------------------------------------------- #
@@ -206,11 +403,15 @@ def _interactive_matrix_svg(
         for j in range(n):
             cls = _cell_class(contact_map, i, j)
             fill = _CLASS_FILL[cls]
+            # Roving tabindex: exactly one cell (the first) is in the tab order;
+            # the rest are reachable only via arrow keys (tabindex -1).
+            tabindex = 0 if (i == 0 and j == 0) else -1
             parts.append(
                 f'<rect class="cmcell cm-{cls}" data-i="{i + 1}" '
                 f'data-j="{j + 1}" x="{X(j)}" y="{Y(i)}" width="{cell}" '
                 f'height="{cell}" fill="{fill}" stroke="{_SVG_GRID}" '
-                f'stroke-width="0.25" tabindex="0" role="gridcell" '
+                f'stroke-width="0.25" tabindex="{tabindex}" role="gridcell" '
+                f'aria-selected="false" '
                 f'aria-label="positions {i + 1} and {j + 1}"></rect>'
             )
     parts.append(f'<rect x="{x0}" y="{y0}" width="{matrix}" height="{matrix}" '
@@ -281,7 +482,13 @@ button:focus-visible, .cmcell:focus-visible { outline: 2px solid #000;
          outline-offset: 1px; }
 .cmcell { cursor: pointer; }
 .cmcell:hover { stroke: #000; stroke-width: 0.8; }
-.cmcell.sel { stroke: #000; stroke-width: 1.4; }
+.cmcell.sel, .cmcell[aria-selected="true"] { stroke: #000; stroke-width: 1.4; }
+#gb1-viewer3d.unavailable { display: flex; align-items: center;
+           justify-content: center; text-align: center; padding: 12px;
+           color: #8a1f11; background: #fff4f2; border: 1px dashed #d6604d;
+           font-size: 12px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px;
+           padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
 #tooltip { position: fixed; pointer-events: none; background: #222;
            color: #fff; font-size: 11px; padding: 4px 7px; border-radius: 4px;
            max-width: 240px; display: none; z-index: 10; white-space: pre-line; }
@@ -300,7 +507,95 @@ _PAGE_JS = r"""
   var DATA = JSON.parse(document.getElementById("gb1-geometry-data").textContent);
   var PDB = document.getElementById("gb1-pdb-model").textContent;
   var C = DATA.colors;
+  var N = DATA.polymerLength;
   var selected = null; // {i, j}
+
+  // ----- shared helpers (independent of 3Dmol) --------------------------- //
+  function setText(id, value) {
+    document.getElementById(id).textContent = value;
+  }
+  function classLabel(cls) {
+    if (cls === "contact") { return "Contact (Ca <= cutoff)"; }
+    if (cls === "noncontact") { return "Valid non-contact"; }
+    if (cls === "missing") { return "Missing Ca (distance unavailable)"; }
+    if (cls === "excluded") {
+      return "Excluded by minimum sequence separation";
+    }
+    return cls;
+  }
+  function distText(d) {
+    return (d === null || d === undefined) ? "N/A"
+           : (Math.round(d * 1000) / 1000).toFixed(3) + " A";
+  }
+  function pairSummary(i, j) {
+    var ri = DATA.residues[i - 1], rj = DATA.residues[j - 1];
+    var d = DATA.dist[i - 1][j - 1];
+    var cls = DATA.cls[i - 1][j - 1];
+    return "Positions " + i + " and " + j +
+      (i === j ? " (same residue)" : "") + ". " +
+      ri.rid + " " + ri.aa + " and " + rj.rid + " " + rj.aa + ". " +
+      "Distance " + distText(d) + ". " + classLabel(cls) + ".";
+  }
+
+  // ----- live region (accessible feedback) ------------------------------- //
+  var live = document.getElementById("gb1-live");
+  function announce(msg) { if (live) { live.textContent = msg; } }
+
+  // ----- 2D cell index + selection state (always available) -------------- //
+  var svg = document.getElementById("gb1-matrix-svg");
+  var cellIndex = {};
+  function cellKey(i, j) { return i + ":" + j; }
+  var allCells = svg.querySelectorAll(".cmcell");
+  for (var c = 0; c < allCells.length; c++) {
+    var ce = allCells[c];
+    cellIndex[cellKey(+ce.getAttribute("data-i"),
+                      +ce.getAttribute("data-j"))] = ce;
+  }
+  function cellAt(i, j) { return cellIndex[cellKey(i, j)] || null; }
+
+  function clearCells() {
+    var els = svg.querySelectorAll('.cmcell[aria-selected="true"]');
+    for (var k = 0; k < els.length; k++) {
+      els[k].classList.remove("sel");
+      els[k].setAttribute("aria-selected", "false");
+    }
+  }
+  function markCells(i, j) {
+    clearCells();
+    [cellAt(i, j), cellAt(j, i)].forEach(function (el) {
+      if (el) { el.classList.add("sel"); el.setAttribute("aria-selected", "true"); }
+    });
+  }
+
+  function updateDetail(i, j) {
+    var ri = DATA.residues[i - 1], rj = DATA.residues[j - 1];
+    var d = DATA.dist[i - 1][j - 1];
+    var cls = DATA.cls[i - 1][j - 1];
+    var excluded = Math.abs(i - j) < DATA.minSeparation;
+    var missing = !ri.hasCa || !rj.hasCa;
+    setText("d-pos", i + ", " + j + (i === j ? " (same residue)" : ""));
+    setText("d-rid", ri.rid + "  /  " + rj.rid);
+    setText("d-aa", ri.aa + "  /  " + rj.aa);
+    setText("d-dist", distText(d));
+    setText("d-cls", classLabel(cls));
+    setText("d-excluded", excluded ? "yes (|i-j| < " + DATA.minSeparation + ")"
+                                   : "no");
+    var missTxt = "no";
+    if (missing) {
+      var which = [];
+      if (!ri.hasCa) { which.push(ri.rid); }
+      if (!rj.hasCa) { which.push(rj.rid); }
+      missTxt = "yes (" + which.join(", ") + ")";
+    }
+    setText("d-missing", missTxt);
+  }
+  function clearDetail() {
+    ["d-pos", "d-rid", "d-aa", "d-dist", "d-cls", "d-excluded",
+      "d-missing"].forEach(function (id) { setText(id, "-"); });
+  }
+
+  // ----- 3D viewer handle (may be null in fallback mode) ----------------- //
+  var viewer = null;
 
   function resSel(p) {
     var r = DATA.residues[p - 1];
@@ -308,11 +603,6 @@ _PAGE_JS = r"""
     if (r.icode) { s.icode = r.icode; }
     return s;
   }
-
-  var viewer = $3Dmol.createViewer(
-    document.getElementById("gb1-viewer3d"), { backgroundColor: "white" });
-  viewer.addModel(PDB, "pdb");
-
   function applyBaseStyles() {
     viewer.setStyle({ chain: DATA.chainId }, { cartoon: { color: "spectrum" } });
     DATA.neighborPositions.forEach(function (p) {
@@ -324,7 +614,6 @@ _PAGE_JS = r"""
       viewer.addStyle(resSel(p), { stick: { color: C.target } });
     });
   }
-
   function drawBaseMarkers() {
     viewer.removeAllShapes();
     viewer.removeAllLabels();
@@ -345,9 +634,7 @@ _PAGE_JS = r"""
       }
     });
   }
-
-  function selectPair(i, j) {
-    selected = { i: i, j: j };
+  function draw3DSelection(i, j) {
     drawBaseMarkers();
     var seen = {};
     [i, j].forEach(function (p) {
@@ -360,101 +647,55 @@ _PAGE_JS = r"""
       }
     });
     viewer.render();
+  }
+
+  // ----- selection / reset (work with or without 3Dmol) ------------------ //
+  function selectPair(i, j) {
+    selected = { i: i, j: j };
     updateDetail(i, j);
     markCells(i, j);
+    announce("Selected. " + pairSummary(i, j));
+    if (viewer) { draw3DSelection(i, j); }
   }
-
   function resetSelection() {
     selected = null;
-    drawBaseMarkers();
-    viewer.render();
     clearDetail();
     clearCells();
-  }
-  window.gb1ResetSelection = resetSelection;
-
-  function setText(id, value) {
-    document.getElementById(id).textContent = value;
+    announce("Selection reset.");
+    if (viewer) { drawBaseMarkers(); viewer.render(); }
   }
 
-  function classLabel(cls) {
-    if (cls === "contact") { return "Contact (Ca <= cutoff)"; }
-    if (cls === "noncontact") { return "Valid non-contact"; }
-    if (cls === "missing") { return "Missing Ca (distance unavailable)"; }
-    if (cls === "excluded") {
-      return "Excluded by minimum sequence separation";
+  // ----- roving tabindex + arrow-key navigation -------------------------- //
+  var focusI = 1, focusJ = 1;
+  function setRovingFocus(i, j, moveFocus) {
+    i = Math.min(Math.max(i, 1), N);
+    j = Math.min(Math.max(j, 1), N);
+    var prev = cellAt(focusI, focusJ);
+    if (prev) { prev.setAttribute("tabindex", "-1"); }
+    focusI = i; focusJ = j;
+    var el = cellAt(i, j);
+    if (el) {
+      el.setAttribute("tabindex", "0");
+      if (moveFocus) { el.focus(); }
+      announce(pairSummary(i, j));
     }
-    return cls;
   }
 
-  function updateDetail(i, j) {
-    var ri = DATA.residues[i - 1], rj = DATA.residues[j - 1];
-    var d = DATA.dist[i - 1][j - 1];
-    var cls = DATA.cls[i - 1][j - 1];
-    var excluded = Math.abs(i - j) < DATA.minSeparation;
-    var missing = !ri.hasCa || !rj.hasCa;
-    setText("d-pos", i + ", " + j + (i === j ? " (same residue)" : ""));
-    setText("d-rid", ri.rid + "  /  " + rj.rid);
-    setText("d-aa", ri.aa + "  /  " + rj.aa);
-    setText("d-dist", (d === null || d === undefined) ? "N/A"
-                      : (Math.round(d * 1000) / 1000).toFixed(3) + " A");
-    setText("d-cls", classLabel(cls));
-    setText("d-excluded", excluded ? "yes (|i-j| < " + DATA.minSeparation + ")"
-                                   : "no");
-    var missTxt = "no";
-    if (missing) {
-      var which = [];
-      if (!ri.hasCa) { which.push(ri.rid); }
-      if (!rj.hasCa) { which.push(rj.rid); }
-      missTxt = "yes (" + which.join(", ") + ")";
-    }
-    setText("d-missing", missTxt);
-  }
-
-  function clearDetail() {
-    ["d-pos", "d-rid", "d-aa", "d-dist", "d-cls", "d-excluded",
-      "d-missing"].forEach(function (id) { setText(id, "-"); });
-  }
-
-  var cellIndex = {};
-  function cellKey(i, j) { return i + ":" + j; }
-  function markCells(i, j) {
-    clearCells();
-    [cellKey(i, j), cellKey(j, i)].forEach(function (k) {
-      var el = cellIndex[k];
-      if (el) { el.classList.add("sel"); }
-    });
-  }
-  function clearCells() {
-    var els = document.querySelectorAll(".cmcell.sel");
-    for (var k = 0; k < els.length; k++) { els[k].classList.remove("sel"); }
-  }
-
+  // ----- mouse tooltip (supplementary; keyboard uses the live region) ---- //
   var tooltip = document.getElementById("tooltip");
   function showTooltip(evt, i, j) {
     var ri = DATA.residues[i - 1], rj = DATA.residues[j - 1];
-    var d = DATA.dist[i - 1][j - 1];
-    var cls = DATA.cls[i - 1][j - 1];
-    var dtxt = (d === null || d === undefined) ? "N/A"
-               : (Math.round(d * 1000) / 1000).toFixed(3) + " A";
     tooltip.textContent =
       "(" + i + ", " + j + ")\n" +
       ri.rid + " " + ri.aa + "  /  " + rj.rid + " " + rj.aa + "\n" +
-      "distance: " + dtxt + "\n" + classLabel(cls);
+      "distance: " + distText(DATA.dist[i - 1][j - 1]) + "\n" +
+      classLabel(DATA.cls[i - 1][j - 1]);
     tooltip.style.display = "block";
     tooltip.style.left = (evt.clientX + 12) + "px";
     tooltip.style.top = (evt.clientY + 12) + "px";
   }
   function hideTooltip() { tooltip.style.display = "none"; }
 
-  // Build the cell index and attach delegated handlers.
-  var svg = document.getElementById("gb1-matrix-svg");
-  var cells = svg.querySelectorAll(".cmcell");
-  for (var c = 0; c < cells.length; c++) {
-    var el = cells[c];
-    cellIndex[cellKey(+el.getAttribute("data-i"),
-                      +el.getAttribute("data-j"))] = el;
-  }
   function cellFrom(target) {
     if (!target || !target.getAttribute) { return null; }
     var di = target.getAttribute("data-i");
@@ -462,16 +703,33 @@ _PAGE_JS = r"""
     if (di === null || dj === null) { return null; }
     return { i: +di, j: +dj };
   }
+
+  // ----- wire 2D interactions FIRST (before any 3Dmol init) -------------- //
   svg.addEventListener("click", function (evt) {
     var c = cellFrom(evt.target);
-    if (c) { selectPair(c.i, c.j); }
+    if (c) { setRovingFocus(c.i, c.j, false); selectPair(c.i, c.j); }
+  });
+  svg.addEventListener("focusin", function (evt) {
+    var c = cellFrom(evt.target);
+    if (c) { setRovingFocus(c.i, c.j, false); }
   });
   svg.addEventListener("keydown", function (evt) {
-    if (evt.key !== "Enter" && evt.key !== " " && evt.key !== "Spacebar") {
-      return;
-    }
     var c = cellFrom(evt.target);
-    if (c) { evt.preventDefault(); selectPair(c.i, c.j); }
+    if (!c) { return; }
+    var key = evt.key;
+    if (key === "Enter" || key === " " || key === "Spacebar") {
+      evt.preventDefault(); selectPair(c.i, c.j); return;
+    }
+    var di = 0, dj = 0;
+    if (key === "ArrowUp") { di = -1; }
+    else if (key === "ArrowDown") { di = 1; }
+    else if (key === "ArrowLeft") { dj = -1; }
+    else if (key === "ArrowRight") { dj = 1; }
+    else if (key === "Home") { evt.preventDefault(); setRovingFocus(1, 1, true); return; }
+    else if (key === "End") { evt.preventDefault(); setRovingFocus(N, N, true); return; }
+    else { return; }
+    evt.preventDefault();
+    setRovingFocus(c.i + di, c.j + dj, true);
   });
   svg.addEventListener("mouseover", function (evt) {
     var c = cellFrom(evt.target);
@@ -482,23 +740,45 @@ _PAGE_JS = r"""
     if (c) { showTooltip(evt, c.i, c.j); }
   });
   svg.addEventListener("mouseout", hideTooltip);
-
   document.getElementById("reset-btn").addEventListener("click", resetSelection);
-
-  // Initial render: base structure + target/neighbor highlighting (Phase 4B).
-  applyBaseStyles();
-  drawBaseMarkers();
-  viewer.zoomTo({ chain: DATA.chainId });
-  viewer.render();
   clearDetail();
 
-  // Stable, tested public handle for the 3D viewer and selection API.
+  // ----- publish the public handle BEFORE 3Dmol (so 2D API is live) ------ //
   window.gb1Explorer = {
-    viewer: viewer,
+    viewer: null,
     data: DATA,
     selectPair: selectPair,
-    resetSelection: resetSelection
+    resetSelection: resetSelection,
+    viewerAvailable: false
   };
+
+  // ----- 3Dmol init, isolated so a CDN failure cannot break 2D ----------- //
+  function show3DUnavailable(reason) {
+    var el = document.getElementById("gb1-viewer3d");
+    el.classList.add("unavailable");
+    el.textContent = "3D viewer unavailable (" + reason + "). The 2D contact " +
+      "map and pair details remain fully interactive.";
+    announce("3D viewer unavailable. The 2D contact map remains interactive.");
+  }
+  try {
+    if (typeof $3Dmol === "undefined" || !$3Dmol.createViewer) {
+      throw new Error("3Dmol.js library did not load");
+    }
+    viewer = $3Dmol.createViewer(
+      document.getElementById("gb1-viewer3d"), { backgroundColor: "white" });
+    viewer.addModel(PDB, "pdb");
+    applyBaseStyles();
+    drawBaseMarkers();
+    viewer.zoomTo({ chain: DATA.chainId });
+    viewer.render();
+    window.gb1Explorer.viewer = viewer;
+    window.gb1Explorer.viewerAvailable = true;
+  } catch (err) {
+    viewer = null;
+    window.gb1Explorer.viewer = null;
+    window.gb1Explorer.viewerAvailable = false;
+    show3DUnavailable((err && err.message) ? err.message : "load error");
+  }
 })();
 """
 
@@ -560,6 +840,12 @@ def render_geometry_explorer(
         raise GeometryVisualizationError(
             f"neighborhoods cover positions {nbh_positions}, but target "
             f"positions are {targets}; pass neighborhoods for the same targets")
+
+    # Deep consistency check: the Structure, distance matrix, contact map, and
+    # neighborhoods must all describe the same chain of the same structure.
+    # Pure comparison -- no geometry is recomputed (single-calculation invariant).
+    _validate_geometry_consistency(structure, chain, distance_matrix,
+                                   contact_map, neighborhoods)
 
     if tick_interval is None:
         tick_interval = 5 if n <= 60 else 10
@@ -669,7 +955,8 @@ def _assemble_html(page_title: str, matrix_svg: str, data: dict,
     <table><tbody>{detail_html}</tbody></table>
   </section>
 </div>
-<div id="tooltip" role="status" aria-live="polite"></div>
+<div id="tooltip" aria-hidden="true"></div>
+<div id="gb1-live" class="visually-hidden" role="status" aria-live="polite"></div>
 <p class="note">{escape(disclaimer)} Geometry is computed in Python; the 3D
 panel renders via the 3Dmol.js CDN and is not fully offline.</p>
 <script type="application/json" id="{_DATA_SCRIPT_ID}">{data_json}</script>

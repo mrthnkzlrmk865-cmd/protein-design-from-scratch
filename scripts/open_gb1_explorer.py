@@ -110,9 +110,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # 5./6./7. All inputs valid -> render from the precomputed results.
+    # 5./6./7. Render from the precomputed results. The renderer runs its own
+    #    deep consistency validation and only creates the output directory after
+    #    that passes, so a renderer-preflight failure leaves no directory or
+    #    partial file (no directory is created here beforehand).
     try:
-        out_dir.mkdir(parents=True, exist_ok=True)
         report = render_geometry_explorer(
             structure, args.chain, dm, cm, neighborhoods,
             target_positions=args.positions, output_path=html_path,
