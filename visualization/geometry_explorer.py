@@ -35,10 +35,16 @@ from pathlib import Path
 from typing import Optional, Union
 from xml.sax.saxutils import escape
 
-from .structure_loader import Structure, structure_to_pdb
+from .structure_loader import (
+    Structure,
+    ResidueId,
+    StructureParseError,
+    structure_to_pdb,
+)
 from .structure_geometry import (
     CADistanceMatrix,
     CAContactMap,
+    ResidueCoordinate,
     NeighborhoodResult,
     Neighbor,
     DEFAULT_CONTACT_CUTOFF,
@@ -87,10 +93,101 @@ def _is_real_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _is_finite_real_number(value) -> bool:
+    """True only for a genuine real number that is finite and representable.
+
+    Booleans are never numbers. A Python ``float`` must pass ``math.isfinite``
+    (so NaN and ±inf are rejected). A Python ``int`` is arbitrary precision and
+    can never be NaN/inf, but one too large to convert to a ``float`` raises
+    ``OverflowError`` during that conversion (e.g. ``math.isfinite(10**400)``);
+    such a non-representable integer is treated as *not* a valid finite number
+    and rejected deterministically rather than letting the ``OverflowError``
+    escape. The policy is identical for every numeric field (cutoffs, distances,
+    coordinates): real, non-boolean, finite, and float-representable.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        try:
+            float(value)
+        except OverflowError:
+            return False
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
 def _require_finite_positive_number(value, name: str) -> None:
-    if not _is_real_number(value) or not math.isfinite(value) or value <= 0:
+    # ``_is_finite_real_number`` short-circuits before the ``<= 0`` comparison,
+    # so an over-large integer is rejected without an OverflowError.
+    if not _is_finite_real_number(value) or value <= 0:
         raise GeometryVisualizationError(
             f"{name} must be a finite positive number, got {value!r}")
+
+
+def _require_finite_nonnegative_number(value, name: str) -> None:
+    if not _is_finite_real_number(value) or value < 0:
+        raise GeometryVisualizationError(
+            f"{name} must be a finite, non-negative number, got {value!r}")
+
+
+def _require_sequence(value, name: str) -> None:
+    """A *supported sequence container* is a ``list`` or ``tuple`` -- not a
+    ``str``/``bytes`` (iterable but not a valid record container), and not a
+    ``dict``, ``None``, generator, or other object."""
+    if not isinstance(value, (list, tuple)):
+        raise GeometryVisualizationError(
+            f"{name} must be a list or tuple, got {type(value).__name__}")
+
+
+def _validate_residue_coordinate(rc, name: str) -> None:
+    """Validate one :class:`ResidueCoordinate` record's types and fields before
+    any attribute is trusted downstream."""
+    if not isinstance(rc, ResidueCoordinate):
+        raise GeometryVisualizationError(
+            f"{name} must be a ResidueCoordinate, got {type(rc).__name__}")
+    _require_real_int(rc.sequence_position, f"{name}.sequence_position")
+    if not isinstance(rc.residue_id, ResidueId):
+        raise GeometryVisualizationError(
+            f"{name}.residue_id must be a ResidueId, got "
+            f"{type(rc.residue_id).__name__}")
+    if not (isinstance(rc.amino_acid, str) and len(rc.amino_acid) == 1
+            and rc.amino_acid.isalpha()):
+        raise GeometryVisualizationError(
+            f"{name}.amino_acid must be a one-letter code, got "
+            f"{rc.amino_acid!r}")
+    coords = rc.coordinates
+    if coords is not None:
+        if not isinstance(coords, (list, tuple)) or len(coords) != 3:
+            raise GeometryVisualizationError(
+                f"{name}.coordinates must be None or a length-3 sequence, got "
+                f"{coords!r}")
+        for c in coords:
+            if not _is_finite_real_number(c):
+                raise GeometryVisualizationError(
+                    f"{name}.coordinates contains a non-finite value {c!r}")
+
+
+def _validate_matrix_container(residues, values, missing, label: str) -> int:
+    """Validate the nested containers of a distance matrix / contact map before
+    any indexing: ``residues`` a sequence of :class:`ResidueCoordinate`, ``values``
+    an N×N sequence of row sequences, ``missing`` a sequence. Returns ``N``."""
+    _require_sequence(residues, f"{label}.residues")
+    for i, rc in enumerate(residues):
+        _validate_residue_coordinate(rc, f"{label}.residues[{i}]")
+    n = len(residues)
+    _require_sequence(values, f"{label}.values")
+    if len(values) != n:
+        raise GeometryVisualizationError(
+            f"{label}.values has {len(values)} rows, expected {n}")
+    for i, row in enumerate(values):
+        _require_sequence(row, f"{label}.values[{i}]")
+        if len(row) != n:
+            raise GeometryVisualizationError(
+                f"{label}.values[{i}] has {len(row)} entries, expected {n}")
+    _require_sequence(missing, f"{label}.missing_ca_positions")
+    return n
 
 
 def _require_positive_int_strict(value, name: str) -> None:
@@ -147,8 +244,18 @@ def _validate_geometry_consistency(
     Residue identity always comes from the supplied ``ResidueCoordinate`` /
     ``ResidueId`` objects, never from arithmetic on raw PDB numbers.
     """
+    # The nested containers/records (residues, values rows, missing lists) are
+    # validated by ``render_geometry_explorer`` *before* this function runs
+    # (step 3), so every ``len()`` / indexing below is on a validated sequence.
+
     # --- Structure <-> distance matrix ------------------------------------- #
-    sel_chain = structure.get_chain(chain)  # StructureParseError if absent
+    # Normalize a missing-chain parse failure to the public error type, keeping
+    # the original StructureParseError as the cause (no broad except).
+    try:
+        sel_chain = structure.get_chain(chain)
+    except StructureParseError as exc:
+        raise GeometryVisualizationError(
+            f"structure has no chain {chain!r}: {exc}") from exc
     polymer = sel_chain.polymer_residues()
     dm_res = distance_matrix.residues
     if len(polymer) != len(dm_res):
@@ -210,11 +317,8 @@ def _validate_geometry_consistency(
             if v is None:
                 raise GeometryVisualizationError(
                     f"distance[{i + 1}][{j + 1}] is None but both Cα are present")
-            if not isinstance(v, (int, float)) or isinstance(v, bool) \
-                    or not math.isfinite(v) or v < 0:
-                raise GeometryVisualizationError(
-                    f"distance[{i + 1}][{j + 1}] = {v!r} is not a finite, "
-                    f"non-negative number")
+            _require_finite_nonnegative_number(
+                v, f"distance[{i + 1}][{j + 1}]")
             if values[j][i] != v:
                 raise GeometryVisualizationError(
                     f"distance matrix is not symmetric at ({i + 1}, {j + 1})")
@@ -320,6 +424,10 @@ def _validate_geometry_consistency(
         n_cutoff = nr.cutoff
         n_sep = nr.min_separation
 
+        # The neighbor collection itself must be a real sequence container --
+        # None, a string, a dict, or an unrelated object is rejected rather than
+        # silently treated as an empty list.
+        _require_sequence(nr.neighbors, f"neighborhood({p}).neighbors")
         supplied_positions: list[int] = []
         for nb in nr.neighbors:
             if not isinstance(nb, Neighbor):
@@ -344,11 +452,8 @@ def _validate_geometry_consistency(
                 raise GeometryVisualizationError(
                     f"neighbor {q} of target {p}: amino acid {nb.amino_acid!r} "
                     f"!= distance-matrix {qrec.amino_acid!r}")
-            if not _is_real_number(nb.distance) \
-                    or not math.isfinite(nb.distance) or nb.distance < 0:
-                raise GeometryVisualizationError(
-                    f"neighbor {q} of target {p}: distance {nb.distance!r} is "
-                    f"not a finite, non-negative number")
+            _require_finite_nonnegative_number(
+                nb.distance, f"neighbor {q} of target {p}: distance")
             d = values[p - 1][q - 1]
             if d is None or nb.distance != d:
                 raise GeometryVisualizationError(
@@ -957,16 +1062,39 @@ def render_geometry_explorer(
     Returns a report dict. Raises :class:`GeometryVisualizationError` on invalid
     input; no output directory or file is created in that case.
     """
+    # --- validation (before any filesystem work) --------------------------- #
+    # The order below is deliberate: top-level object types first, then the chain
+    # argument, then the nested containers/dimensions, then the neighborhoods
+    # iterable, then target positions, then the deep consistency check. Nothing
+    # reads an attribute, iterates, or indexes a caller object before that object
+    # has been type-checked, so malformed input always raises
+    # GeometryVisualizationError -- never a leaked AttributeError/TypeError/
+    # IndexError/KeyError -- and no output directory or file is written.
+
+    # 1. Top-level public-API object types.
     if not isinstance(structure, Structure):
         raise GeometryVisualizationError(
             "structure must be a parsed Structure instance")
+    if not isinstance(distance_matrix, CADistanceMatrix):
+        raise GeometryVisualizationError(
+            f"distance_matrix must be a CADistanceMatrix, got "
+            f"{type(distance_matrix).__name__}")
+    if not isinstance(contact_map, CAContactMap):
+        raise GeometryVisualizationError(
+            f"contact_map must be a CAContactMap, got "
+            f"{type(contact_map).__name__}")
 
-    # Materialize the neighborhoods iterable ONCE into a stable sequence, so a
-    # generator is consumed a single time and the exact same objects are reused
-    # for validation, data assembly, and the report.
-    neighborhoods = list(neighborhoods)
+    # 2. Chain argument.
+    if not isinstance(chain, str) or not chain:
+        raise GeometryVisualizationError(
+            f"chain must be a non-empty string, got {chain!r}")
 
-    # --- validation (before any filesystem work) ---------------------------- #
+    # 3. Nested geometry containers and dimensions (before any indexing).
+    _validate_matrix_container(distance_matrix.residues, distance_matrix.values,
+                               distance_matrix.missing_ca_positions,
+                               "distance_matrix")
+    _validate_matrix_container(contact_map.residues, contact_map.values,
+                               contact_map.missing_ca_positions, "contact_map")
     _validate_contact_map_shape(contact_map)
     _require_positive_int(cell, "cell")
     if tick_interval is not None:
@@ -983,9 +1111,24 @@ def render_geometry_explorer(
             f"{distance_matrix.chain_id!r}, contact map is "
             f"{contact_map.chain_id!r}")
 
+    # 4. Materialize the neighborhoods iterable ONCE. A generator is a valid
+    #    iterable and is consumed a single time; None, a non-iterable, a string,
+    #    or bytes is rejected. The same materialized objects are reused for
+    #    validation, data assembly, and the report.
+    if neighborhoods is None or isinstance(neighborhoods, (str, bytes)):
+        raise GeometryVisualizationError(
+            "neighborhoods must be an iterable of NeighborhoodResult objects")
+    try:
+        neighborhoods = list(neighborhoods)
+    except TypeError as exc:
+        raise GeometryVisualizationError(
+            "neighborhoods must be an iterable of NeighborhoodResult objects"
+        ) from exc
+
+    # 5. Target positions.
     targets = _validate_target_positions(target_positions, n)
 
-    # Deep consistency check: the Structure, distance matrix, contact map, and
+    # 6. Deep consistency check: the Structure, distance matrix, contact map, and
     # neighborhoods must all describe the same chain of the same structure, with
     # strict scalar/object-type validation and neighbor completeness. Pure
     # comparison -- no geometry is recomputed (single-calculation invariant).
