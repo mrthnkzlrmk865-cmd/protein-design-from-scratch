@@ -61,6 +61,69 @@ _NEIGHBOR_RADIUS = 0.7
 # --------------------------------------------------------------------------- #
 
 
+def neighbor_union(neighborhoods) -> list[ResidueId]:
+    """De-duplicated union of neighbor ``ResidueId``s across ``neighborhoods``,
+    excluding any residue that is itself a target (targets keep their target
+    styling even when they neighbor another target). Order is deterministic:
+    first appearance across the neighborhoods, each neighbor sorted by distance.
+    """
+    target_id_set = {nr.target_residue_id for nr in neighborhoods}
+    seen: set[ResidueId] = set()
+    out: list[ResidueId] = []
+    for nr in neighborhoods:
+        for nb in nr.neighbors:
+            if nb.residue_id in target_id_set or nb.residue_id in seen:
+                continue
+            seen.add(nb.residue_id)
+            out.append(nb.residue_id)
+    return out
+
+
+def _build_geometry_view(
+    structure: Structure,
+    chain: str,
+    distance_matrix,
+    neighborhoods,
+    representation: str = "cartoon",
+    background: str = "white",
+    width: int = 900,
+    height: int = 650,
+) -> tuple[StructureViewer, list[ResidueId]]:
+    """Construct the phase-4B geometry ``StructureViewer`` from *already-computed*
+    geometry results. No distances, contacts, or neighborhoods are recomputed
+    here -- the caller supplies ``distance_matrix`` and ``neighborhoods``.
+
+    Returns the configured viewer (camera set, not yet exported) and the
+    de-duplicated neighbor union. Styling matches phase 4B: targets in warm red
+    with labels and larger Cα spheres, the neighbor union in cool blue with
+    smaller spheres; a target whose Cα is missing keeps its highlight but gets
+    no sphere.
+    """
+    target_ids = [nr.target_residue_id for nr in neighborhoods]
+    neighbor_ids = neighbor_union(neighborhoods)
+
+    viewer = StructureViewer(
+        structure, structure_to_pdb(structure), "pdb",
+        width=width, height=height, background=background,
+    )
+    viewer.set_base_style(chain=chain, representation=representation)
+
+    if neighbor_ids:
+        viewer.highlight_residues(neighbor_ids, color=_NEIGHBOR_COLOR,
+                                  add_sticks=True, label=False)
+        viewer.add_ca_spheres(neighbor_ids, radius=_NEIGHBOR_RADIUS,
+                              color=_NEIGHBOR_COLOR, opacity=0.9)
+    viewer.highlight_residues(target_ids, color=_TARGET_COLOR,
+                              add_sticks=True, label=True)
+    target_ids_with_ca = [nr.target_residue_id for nr in neighborhoods
+                          if not nr.target_ca_missing]
+    if target_ids_with_ca:
+        viewer.add_ca_spheres(target_ids_with_ca, radius=_TARGET_RADIUS,
+                              color=_TARGET_COLOR, opacity=1.0)
+    viewer.set_initial_orientation()
+    return viewer, neighbor_ids
+
+
 def visualize_geometry(
     structure: Union[str, Path, Structure],
     out_html: Union[str, Path],
@@ -84,6 +147,10 @@ def visualize_geometry(
     All residue identities come from the Phase 4A ``ResidueCoordinate`` /
     ``Neighbor`` objects -- polymer positions are never assumed to equal raw PDB
     residue numbers.
+
+    Geometry (the distance matrix and the neighborhoods) is computed exactly
+    once here and handed to :func:`_build_geometry_view`; the viewer layer never
+    recomputes it.
     """
     if isinstance(structure, Structure):
         struct = structure
@@ -97,45 +164,11 @@ def visualize_geometry(
     neighborhoods = ca_neighborhoods(
         dm, positions, cutoff=neighborhood_cutoff, min_separation=min_separation)
 
-    # Target ResidueIds (from the geometry engine), in request order.
-    target_ids = [nr.target_residue_id for nr in neighborhoods]
-    target_id_set = set(target_ids)
-
-    # De-duplicated neighbor union, excluding any residue that is itself a
-    # target (targets keep their target styling even if they neighbor another).
-    neighbor_ids: list[ResidueId] = []
-    seen: set[ResidueId] = set()
-    for nr in neighborhoods:
-        for nb in nr.neighbors:
-            if nb.residue_id in target_id_set or nb.residue_id in seen:
-                continue
-            seen.add(nb.residue_id)
-            neighbor_ids.append(nb.residue_id)
-
-    # Build the viewer on the normalized model (parser-selected conformer).
-    viewer = StructureViewer(
-        struct, structure_to_pdb(struct), "pdb",
-        width=width, height=height, background=background,
+    viewer, neighbor_ids = _build_geometry_view(
+        struct, chain, dm, neighborhoods,
+        representation=representation, background=background,
+        width=width, height=height,
     )
-    viewer.set_base_style(chain=chain, representation=representation)
-
-    # Neighbors first (second color), then targets (so targets win visually).
-    if neighbor_ids:
-        viewer.highlight_residues(neighbor_ids, color=_NEIGHBOR_COLOR,
-                                  add_sticks=True, label=False)
-        viewer.add_ca_spheres(neighbor_ids, radius=_NEIGHBOR_RADIUS,
-                              color=_NEIGHBOR_COLOR, opacity=0.9)
-    # Targets: cartoon+stick highlight, labels, and larger spheres. Skip spheres
-    # for any target whose Cα is missing (its highlight still applies).
-    viewer.highlight_residues(target_ids, color=_TARGET_COLOR,
-                              add_sticks=True, label=True)
-    target_ids_with_ca = [nr.target_residue_id for nr in neighborhoods
-                          if not nr.target_ca_missing]
-    if target_ids_with_ca:
-        viewer.add_ca_spheres(target_ids_with_ca, radius=_TARGET_RADIUS,
-                              color=_TARGET_COLOR, opacity=1.0)
-
-    viewer.set_initial_orientation()
     out = viewer.to_html(out_html, fullpage=fullpage)
 
     report = {

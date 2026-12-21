@@ -47,8 +47,10 @@ from .structure_geometry import (
 from .geometry_visualization import (
     visualize_geometry,
     render_contact_map_svg,
+    neighbor_union,
     GeometryVisualizationError,
 )
+from .geometry_explorer import render_geometry_explorer
 
 __all__ = [
     "Atom",
@@ -77,5 +79,7 @@ __all__ = [
     "ca_neighborhoods",
     "visualize_geometry",
     "render_contact_map_svg",
+    "neighbor_union",
     "GeometryVisualizationError",
+    "render_geometry_explorer",
 ]
