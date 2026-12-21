@@ -33,6 +33,8 @@ from visualization.structure_geometry import (
     compute_ca_distance_matrix,
     compute_ca_contact_map,
     ca_neighborhoods,
+    Neighbor,
+    NeighborhoodResult,
 )
 from visualization.geometry_explorer import render_geometry_explorer
 from visualization.geometry_visualization import GeometryVisualizationError
@@ -628,6 +630,308 @@ class TestConsistencyValidation(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# H2. Fix A — strict parameter & object-type validation at the render boundary
+# --------------------------------------------------------------------------- #
+
+
+class TestStrictParameterValidation(unittest.TestCase):
+    """Malformed parameters and object types are rejected with a clear
+    GeometryVisualizationError (never a leaked TypeError/AttributeError/
+    IndexError/KeyError), and no output directory or partial HTML is left
+    behind. The expected neighbor set is derived from the supplied distance
+    matrix only -- missing, unexpected, and duplicate neighbors all reject."""
+
+    def _good(self, positions=(1, 3)):
+        st = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=10)
+        dm, cm, nbh = _geometry(st, positions=positions, min_separation=1)
+        return st, dm, cm, list(nbh)
+
+    def _good_missing(self):
+        # Position 3 (index 2) has no Cα.
+        coords = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), None,
+                  (3.0, 0.0, 0.0), (4.0, 0.0, 0.0)]
+        st = _structure(coords, start=10)
+        dm, cm, nbh = _geometry(st, positions=(1,), min_separation=1)
+        return st, dm, cm, list(nbh)
+
+    def _reject(self, st, dm, cm, nbh, targets=(1, 3)):
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(st, "A", dm, cm, nbh,
+                                     target_positions=list(targets),
+                                     output_path=out)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+    # ---- contact-map cutoff ------------------------------------------------- #
+    def test_contact_cutoff_nan(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, cutoff=float("nan")), nbh)
+
+    def test_contact_cutoff_inf(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, cutoff=float("inf")), nbh)
+
+    def test_contact_cutoff_string(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, cutoff="8.0"), nbh)
+
+    def test_contact_cutoff_bool(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, cutoff=True), nbh)
+
+    def test_contact_cutoff_zero(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, cutoff=0), nbh)
+
+    def test_contact_cutoff_negative(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, cutoff=-1.0), nbh)
+
+    # ---- contact-map min separation ----------------------------------------- #
+    def test_contact_min_sep_bool(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, min_separation=True), nbh)
+
+    def test_contact_min_sep_float(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, min_separation=1.0), nbh)
+
+    def test_contact_min_sep_string(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, min_separation="1"), nbh)
+
+    def test_contact_min_sep_zero(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, dataclasses.replace(cm, min_separation=0), nbh)
+
+    # ---- contact-map cells: integer 0/1 are not boolean substitutes --------- #
+    def test_contact_cell_integer_zero_rejected(self):
+        st, dm, cm, nbh = self._good()
+        vals = [row[:] for row in cm.values]
+        vals[0][0] = 0           # diagonal is False; int 0 must be rejected
+        self._reject(st, dm, dataclasses.replace(cm, values=vals), nbh)
+
+    def test_contact_cell_integer_one_rejected(self):
+        st, dm, cm, nbh = self._good()
+        vals = [row[:] for row in cm.values]
+        # (1,3) distance 2 <= 8 at sep 1 -> True; int 1 must be rejected.
+        self.assertIs(vals[0][2], True)
+        vals[0][2] = 1
+        self._reject(st, dm, dataclasses.replace(cm, values=vals), nbh)
+
+    # ---- missing-coordinate lists ------------------------------------------- #
+    def test_missing_list_duplicate_rejected(self):
+        st, dm, cm, nbh = self._good_missing()
+        self._reject(st, dm, dataclasses.replace(cm, missing_ca_positions=[3, 3]),
+                     nbh, targets=(1,))
+
+    def test_missing_list_malformed_type_rejected(self):
+        st, dm, cm, nbh = self._good_missing()
+        self._reject(st, dm, dataclasses.replace(cm, missing_ca_positions=[3.0]),
+                     nbh, targets=(1,))
+
+    def test_missing_list_on_distance_matrix_duplicate_rejected(self):
+        st, dm, cm, nbh = self._good_missing()
+        self._reject(st, dataclasses.replace(dm, missing_ca_positions=[3, 3]),
+                     cm, nbh, targets=(1,))
+
+    # ---- neighborhood cutoff / min separation ------------------------------- #
+    def _nbh0(self, nbh, **kw):
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], **kw)
+        return nbh
+
+    def test_nbh_cutoff_nan(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, cutoff=float("nan")))
+
+    def test_nbh_cutoff_inf(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, cutoff=float("inf")))
+
+    def test_nbh_cutoff_string(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, cutoff="8.0"))
+
+    def test_nbh_cutoff_bool(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, cutoff=True))
+
+    def test_nbh_min_sep_bool(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, min_separation=True))
+
+    def test_nbh_min_sep_float(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, min_separation=1.0))
+
+    def test_nbh_min_sep_string(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, min_separation="1"))
+
+    def test_nbh_min_sep_zero(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, min_separation=0))
+
+    # ---- neighborhood target position / flag -------------------------------- #
+    def test_nbh_target_position_bool(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, target_position=True))
+
+    def test_nbh_target_position_float(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, target_position=1.0))
+
+    def test_nbh_target_ca_missing_not_bool(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, target_ca_missing="no"))
+
+    def test_nbh_target_ca_missing_integer_rejected(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, self._nbh0(nbh, target_ca_missing=0))
+
+    # ---- inconsistent parameters across results ----------------------------- #
+    def test_nbh_inconsistent_cutoff_across_results(self):
+        st, dm, cm, nbh = self._good()
+        # Both 8.0; bump only the second so the two disagree. Keep each valid.
+        nbh = list(nbh)
+        nbh[1] = dataclasses.replace(nbh[1], cutoff=7.0)
+        self._reject(st, dm, cm, nbh)
+
+    def test_nbh_inconsistent_min_sep_across_results(self):
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nbh[1] = dataclasses.replace(nbh[1], min_separation=2)
+        self._reject(st, dm, cm, nbh)
+
+    # ---- per-neighbor type / value checks ----------------------------------- #
+    def _with_neighbor(self, nbh, neighbors):
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], neighbors=neighbors)
+        return nbh
+
+    def test_neighbor_position_bool(self):
+        st, dm, cm, nbh = self._good()
+        nb0 = nbh[0].neighbors[0]
+        bad = dataclasses.replace(nb0, sequence_position=True)
+        self._reject(st, dm, cm, self._with_neighbor(nbh, [bad] + nbh[0].neighbors[1:]))
+
+    def test_neighbor_position_float(self):
+        st, dm, cm, nbh = self._good()
+        nb0 = nbh[0].neighbors[0]
+        bad = dataclasses.replace(nb0, sequence_position=float(nb0.sequence_position))
+        self._reject(st, dm, cm, self._with_neighbor(nbh, [bad] + nbh[0].neighbors[1:]))
+
+    def test_neighbor_distance_string(self):
+        st, dm, cm, nbh = self._good()
+        nb0 = nbh[0].neighbors[0]
+        bad = dataclasses.replace(nb0, distance="1.0")
+        self._reject(st, dm, cm, self._with_neighbor(nbh, [bad] + nbh[0].neighbors[1:]))
+
+    def test_neighbor_distance_bool(self):
+        st, dm, cm, nbh = self._good()
+        nb0 = nbh[0].neighbors[0]
+        bad = dataclasses.replace(nb0, distance=True)
+        self._reject(st, dm, cm, self._with_neighbor(nbh, [bad] + nbh[0].neighbors[1:]))
+
+    def test_neighbor_distance_nan(self):
+        st, dm, cm, nbh = self._good()
+        nb0 = nbh[0].neighbors[0]
+        bad = dataclasses.replace(nb0, distance=float("nan"))
+        self._reject(st, dm, cm, self._with_neighbor(nbh, [bad] + nbh[0].neighbors[1:]))
+
+    def test_neighbor_duplicate_position(self):
+        st, dm, cm, nbh = self._good()
+        nb0 = nbh[0].neighbors[0]
+        self._reject(st, dm, cm,
+                     self._with_neighbor(nbh, [nb0] + nbh[0].neighbors))
+
+    # ---- object-type guards: no leaked TypeError/AttributeError ------------- #
+    def test_neighborhood_wrong_object_type(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm, [{"target_position": 1}] + list(nbh)[1:])
+
+    def test_neighbor_wrong_object_type(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, dm, cm,
+                     self._with_neighbor(nbh, [object()] + nbh[0].neighbors))
+
+    # ---- neighborhood completeness ------------------------------------------ #
+    def test_completeness_missing_neighbor_rejected(self):
+        st, dm, cm, nbh = self._good()
+        # Drop one genuine neighbor from target 1 -> incomplete.
+        self.assertTrue(len(nbh[0].neighbors) >= 2)
+        self._reject(st, dm, cm,
+                     self._with_neighbor(nbh, nbh[0].neighbors[1:]))
+
+    def test_completeness_unexpected_neighbor_rejected(self):
+        # Sparse chain: target 1 (x=0) has a single in-cutoff neighbor (x=5);
+        # a residue at x=20 is beyond the 8 Å cutoff and must not be supplied.
+        coords = [(0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (20.0, 0.0, 0.0),
+                  (25.0, 0.0, 0.0)]
+        st = _structure(coords, start=10)
+        dm, cm, nbh = _geometry(st, positions=(1,), min_separation=1)
+        nbh = list(nbh)
+        far = dm.residues[2]           # x=20, distance 20 Å from target 1
+        extra = Neighbor(sequence_position=far.sequence_position,
+                         residue_id=far.residue_id,
+                         amino_acid=far.amino_acid,
+                         distance=dm.values[0][2])
+        bad = dataclasses.replace(nbh[0],
+                                  neighbors=list(nbh[0].neighbors) + [extra])
+        self._reject(st, dm, cm, [bad], targets=(1,))
+
+    def test_complete_well_ordered_succeeds(self):
+        st, dm, cm, nbh = self._good()
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        report = render_geometry_explorer(st, "A", dm, cm, nbh,
+                                          target_positions=[1, 3],
+                                          output_path=out)
+        self.assertTrue(out.exists())
+        self.assertEqual(report["polymer_length"], 5)
+
+    def test_missing_ca_target_has_no_fabricated_neighbors(self):
+        # Target whose Cα is missing must carry an empty neighbor set.
+        st, dm, cm, nbh = self._good_missing()
+        # Re-request the missing position (3) as the target.
+        dm3, cm3, nbh3 = _geometry(st, positions=(3,), min_separation=1)
+        self.assertTrue(nbh3[0].target_ca_missing)
+        self.assertEqual(list(nbh3[0].neighbors), [])
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        render_geometry_explorer(st, "A", dm3, cm3, list(nbh3),
+                                 target_positions=[3], output_path=out)
+        self.assertTrue(out.exists())
+        # Fabricating a neighbor for a missing-Cα target must be rejected.
+        other = dm3.residues[0]
+        fake = Neighbor(sequence_position=other.sequence_position,
+                        residue_id=other.residue_id,
+                        amino_acid=other.amino_acid,
+                        distance=0.0)
+        bad = dataclasses.replace(nbh3[0], neighbors=[fake])
+        self._reject(st, dm3, cm3, [bad], targets=(3,))
+
+    # ---- generator materialized once ---------------------------------------- #
+    def test_generator_of_neighborhoods_consumed_once(self):
+        st, dm, cm, nbh = self._good()
+        calls = {"n": 0}
+
+        def gen():
+            calls["n"] += 1
+            yield from nbh
+
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        render_geometry_explorer(st, "A", dm, cm, gen(),
+                                 target_positions=[1, 3], output_path=out)
+        self.assertTrue(out.exists())
+        self.assertEqual(calls["n"], 1)
+
+
+# --------------------------------------------------------------------------- #
 # I. Fix B — graceful degradation when 3Dmol.js is unavailable
 # --------------------------------------------------------------------------- #
 
@@ -707,11 +1011,34 @@ class TestKeyboardNavigation(unittest.TestCase):
         self.assertIn('key === " "', self.html)
         self.assertIn("selectPair(c.i, c.j)", self.html)
 
-    def test_home_end_consistent(self):
+    def test_home_end_row_and_grid(self):
         self.assertIn('key === "Home"', self.html)
         self.assertIn('key === "End"', self.html)
+        self.assertIn("evt.ctrlKey", self.html)
+        # Ctrl+Home / Ctrl+End jump to the whole-grid corners.
         self.assertIn("setRovingFocus(1, 1, true)", self.html)
         self.assertIn("setRovingFocus(N, N, true)", self.html)
+        # Plain Home / End stay within the current row.
+        self.assertIn("setRovingFocus(c.i, 1, true)", self.html)
+        self.assertIn("setRovingFocus(c.i, N, true)", self.html)
+
+    def test_grid_container_role_and_counts(self):
+        self.assertRegex(
+            self.svg,
+            r'role="grid" aria-rowcount="6" aria-colcount="6"')
+
+    def test_rows_are_groups_with_rowindex(self):
+        rows = re.findall(r'<g role="row" aria-rowindex="(\d+)">', self.svg)
+        self.assertEqual([int(x) for x in rows], [1, 2, 3, 4, 5, 6])
+
+    def test_cells_have_gridcell_role_and_colindex(self):
+        # Every matrix cell is a gridcell with an accurate 1-based column index.
+        cells = re.findall(
+            r'data-i="(\d+)" data-j="(\d+)"[^>]*'
+            r'role="gridcell" aria-colindex="(\d+)"', self.svg)
+        self.assertEqual(len(cells), 36)
+        for i, j, col in cells:
+            self.assertEqual(int(col), int(j))
 
     def test_aria_selected_state(self):
         self.assertIn('aria-selected="false"', self.svg)
@@ -796,12 +1123,53 @@ const path = process.argv[2];
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   out.kbPos = await page.evaluate(() => document.getElementById('d-pos').textContent);
+  // Ctrl+End -> grid end, then Enter selects the last cell.
+  await page.focus('.cmcell[data-i="1"][data-j="1"]');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('End');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Enter');
+  out.kbGridEnd = await page.evaluate(() => document.getElementById('d-pos').textContent);
+  // Row-relative Home from (3,5) -> (3,1).
+  await page.focus('.cmcell[data-i="3"][data-j="5"]');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  out.kbRowHome = await page.evaluate(() => document.getElementById('d-pos').textContent);
+  // ARIA grid structure.
+  out.rowCount = await page.evaluate(() =>
+    document.getElementById('gb1-matrix-svg').getAttribute('aria-rowcount'));
+  out.colCount = await page.evaluate(() =>
+    document.getElementById('gb1-matrix-svg').getAttribute('aria-colcount'));
+  out.hasRowRole = await page.evaluate(() =>
+    !!document.querySelector('#gb1-matrix-svg g[role="row"]'));
+  out.tabStops = await page.evaluate(() =>
+    document.querySelectorAll('#gb1-matrix-svg .cmcell[tabindex="0"]').length);
+  // Reset clears selection and leaves exactly one tab stop.
   await page.click('#reset-btn');
   out.afterReset = await page.evaluate(() => document.getElementById('d-rid').textContent);
+  out.selectedAfterReset = await page.evaluate(() =>
+    document.querySelectorAll('#gb1-matrix-svg .cmcell[aria-selected="true"]').length);
+  out.tabStopsAfterReset = await page.evaluate(() =>
+    document.querySelectorAll('#gb1-matrix-svg .cmcell[tabindex="0"]').length);
+  out.liveNonEmpty = await page.evaluate(() =>
+    document.getElementById('gb1-live').textContent.length > 0);
   out.pageErrors = errors;
   console.log(JSON.stringify(out));
   await browser.close();
 })().catch(e => { console.error('FATAL', e); process.exit(2); });
+"""
+
+# A minimal probe that establishes the browser RUNTIME is usable (launch+close),
+# run BEFORE the application test so that genuine unavailability -> skip, while a
+# failure of the application test afterwards is a real failure, not a skip.
+_BROWSER_PROBE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch({ headless: true, args: ['--no-sandbox'],
+    executablePath: process.env.PW_CHROMIUM || undefined });
+  await b.close();
+  console.log('ok');
+})().catch(e => { console.error(String(e)); process.exit(3); });
 """
 
 
@@ -819,16 +1187,41 @@ def _node_playwright_ready():
 
 class TestBrowserSmoke(unittest.TestCase):
     """A genuine headless-Chromium check that, with the 3Dmol CDN blocked, the
-    2D map stays interactive and keyboard selection/reset work. Skipped when no
-    pre-installed Node Playwright + Chromium is available (no dependency added
-    merely to claim browser coverage)."""
+    2D map stays interactive and keyboard selection/reset work.
+
+    Availability is established by an explicit runtime probe (Node Playwright
+    present AND a launchable Chromium) BEFORE the application test. The test
+    skips only for genuine unavailability; once the runtime is confirmed, a
+    nonzero application-test exit, a page error, a missing element, or a failed
+    assertion is a real test failure — never a skip. No dependency is installed
+    to obtain browser coverage. This does NOT test normal (CDN-loaded) 3D
+    rendering."""
+
+    def _browser_env(self):
+        env = dict(os.environ)
+        chromium = "/opt/pw-browsers/chromium"
+        if Path(chromium).exists():
+            env["PW_CHROMIUM"] = chromium
+        return env
 
     def test_cdn_blocked_2d_still_interactive(self):
         node = _node_playwright_ready()
         if node is None:
             self.skipTest("Node Playwright not available (no browser dependency "
                           "added for this phase)")
-        chromium = "/opt/pw-browsers/chromium"
+        env = self._browser_env()
+        # Explicit runtime probe: a launchable browser must exist before we run
+        # the application test. Only THIS step may skip.
+        pd = tempfile.mkdtemp()
+        probe_script = Path(pd) / "probe.cjs"
+        probe_script.write_text(_BROWSER_PROBE)
+        probe = subprocess.run([node, str(probe_script)], capture_output=True,
+                               text=True, env=env, timeout=120)
+        if probe.returncode != 0 or "ok" not in probe.stdout:
+            self.skipTest("no launchable Chromium runtime in this environment: "
+                          f"{probe.stderr.strip()[:200]}")
+
+        # Runtime confirmed -> from here, any nonzero exit / error is a FAILURE.
         st = load_structure(_GB1_PDB)
         dm = compute_ca_distance_matrix(st.get_chain("A"))
         cm = compute_ca_contact_map(dm, cutoff=8.0, min_separation=4)
@@ -841,24 +1234,31 @@ class TestBrowserSmoke(unittest.TestCase):
                                  output_path=html)
         script = Path(td) / "smoke.cjs"
         script.write_text(_BROWSER_SCRIPT)
-        env = dict(os.environ)
-        if Path(chromium).exists():
-            env["PW_CHROMIUM"] = chromium
         proc = subprocess.run([node, str(script), str(html)],
                               capture_output=True, text=True, env=env,
                               timeout=120)
-        if proc.returncode != 0:
-            self.skipTest(f"browser launch failed in this environment: "
-                          f"{proc.stderr.strip()[:200]}")
+        self.assertEqual(
+            proc.returncode, 0,
+            f"browser application test failed (exit {proc.returncode}); "
+            f"stderr:\n{proc.stderr.strip()}\nstdout:\n{proc.stdout.strip()}")
         res = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertTrue(res["handleExists"])
         self.assertFalse(res["viewerAvailable"])     # CDN blocked
         self.assertTrue(res["unavailableMsg"])        # visible 3D message
         self.assertEqual(res["detailRid"], "A/39  /  A/54")  # 2D click works
         self.assertEqual(res["symSelected"], "true")  # symmetric cell synced
-        self.assertEqual(res["kbPos"], "1, 3")         # keyboard nav + select
-        self.assertEqual(res["afterReset"], "-")       # reset works
-        self.assertEqual(res["pageErrors"], [])        # no uncaught exception
+        self.assertEqual(res["kbPos"], "1, 3")         # arrow nav + select
+        self.assertTrue(res["kbGridEnd"].startswith("56, 56"))  # Ctrl+End -> grid end
+        self.assertEqual(res["kbRowHome"], "3, 1")     # row-relative Home
+        self.assertEqual(res["rowCount"], "56")        # aria-rowcount
+        self.assertEqual(res["colCount"], "56")        # aria-colcount
+        self.assertTrue(res["hasRowRole"])             # row groups present
+        self.assertEqual(res["tabStops"], 1)           # single roving tab stop
+        self.assertEqual(res["afterReset"], "-")       # reset clears detail
+        self.assertEqual(res["selectedAfterReset"], 0)  # no aria-selected left
+        self.assertEqual(res["tabStopsAfterReset"], 1)  # still one tab stop
+        self.assertTrue(res["liveNonEmpty"])            # live-region feedback
+        self.assertEqual(res["pageErrors"], [])         # no uncaught exception
 
 
 if __name__ == "__main__":

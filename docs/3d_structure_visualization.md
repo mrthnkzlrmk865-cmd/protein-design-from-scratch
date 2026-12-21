@@ -731,12 +731,15 @@ never shown as a non-contact.
 The grid uses a **roving-tabindex** pattern: exactly one cell is in the tab
 order at a time (the rest are `tabindex="-1"`), so the 3,136-cell matrix is a
 single tab stop rather than thousands. Arrow keys move focus between adjacent
-cells (clamped to the matrix boundaries), Home/End jump to the first/last cell,
-and Enter or Space selects the focused pair. Mouse selection is unchanged.
-Keyboard users do not depend on the mouse tooltip: focus and selection announce
-the focused pair — positions, `ResidueId`s, amino acids, distance availability,
-and classification — through a polite `aria-live` region, and selected cells
-expose `aria-selected`. Visible focus styling is retained.
+cells (clamped to the matrix boundaries). **Home** and **End** move to the
+first/last cell of the *current row*; **Ctrl+Home** and **Ctrl+End** jump to the
+first/last cell of the *whole grid* (phase 4C.2). Enter or Space selects the
+focused pair. Mouse selection is unchanged. Keyboard users do not depend on the
+mouse tooltip: focus and selection announce the focused pair — positions,
+`ResidueId`s, amino acids, distance availability, and classification — through a
+polite `aria-live` region, and selected cells expose `aria-selected`. Resetting
+clears the pair selection and both symmetric `aria-selected` flags while keeping
+exactly one roving tab stop. Visible focus styling is retained.
 
 ### Graceful degradation when 3Dmol.js is unavailable (phase 4C.1)
 
@@ -769,6 +772,57 @@ targets with identities, missing-Cα flags, neighbor identities, distances,
 cutoffs, and separations all consistent with the matrix. Any mismatch raises
 `GeometryVisualizationError` (never a leaked `IndexError`/`AttributeError`) and
 writes nothing.
+
+### Strict parameter and object-type validation (phase 4C.2)
+
+The consistency check validates every supplied object's type and every scalar
+parameter *before* it reads an attribute or indexes a matrix, so malformed input
+raises a clear `GeometryVisualizationError` rather than a leaked
+`TypeError`/`AttributeError`/`IndexError`/`KeyError`, and no broad handler hides
+a programming error:
+
+- **Booleans are not numeric substitutes.** A `cutoff` must be a finite positive
+  real number and a `min_separation` a positive real `int`; `True`/`False` are
+  rejected even though `bool` is a subclass of `int`. Likewise a
+  `target_position` and a neighbor `sequence_position` must be genuine `int`s
+  (not `bool`, not `float`), a `target_ca_missing` must be a genuine `bool`, and
+  a neighbor distance must be a finite non-negative real number.
+- **Contact cells are exactly `True`/`False`/`None`.** Cell identity is checked
+  with `is`, so integer `0`/`1` are *not* accepted as boolean stand-ins.
+- **Missing-coordinate lists** must be lists/tuples of genuine ints, free of
+  duplicates, equal as a set to the positions whose Cα coordinate is `None`.
+- **Per-request consistency.** All neighborhood results in one request must share
+  one cutoff and one minimum separation, their targets must be unique and match
+  the requested target positions exactly, and no neighbor position may repeat
+  within a target. Malformed records are rejected, never silently filtered.
+
+If the public API is handed an *iterable* of neighborhoods (including a
+generator), it is materialized once into a stable sequence and reused, so the
+multi-pass validation never consumes a generator twice.
+
+### Neighborhood completeness (phase 4C.2)
+
+Correctness is not only per-neighbor: the **expected** neighbor set for each
+target is derived purely from the supplied `CADistanceMatrix.values` — every
+position whose distance to the target is present (not `None`), satisfies the
+neighborhood's minimum separation, and is within that neighborhood's cutoff, the
+target excluded from its own set. The supplied neighbors are compared to this
+expected set, and **both a missing expected neighbor and an unexpected extra
+neighbor are rejected**. A target whose Cα is missing must carry an empty
+neighbor set — a fabricated neighbor is rejected. This derivation uses only the
+already-supplied matrix; it never recomputes a Euclidean distance or calls a
+geometry-engine function.
+
+### Full ARIA grid semantics (phase 4C.2)
+
+The matrix exposes a complete grid structure to assistive technology: the root
+SVG carries `role="grid"` with accurate `aria-rowcount`/`aria-colcount`; each
+matrix row is a `role="row"` group with the correct 1-based `aria-rowindex`; and
+each cell is a `role="gridcell"` with the correct 1-based `aria-colindex`. Event
+handling stays delegated to the `<svg>` container (events bubble through the row
+groups), so the row grouping does not break mouse or keyboard handlers, and the
+symmetric `(i, j)` / `(j, i)` selection and `aria-selected` synchronization are
+preserved.
 
 ### Position → ResidueId resolution
 
@@ -841,9 +895,21 @@ inspection and by parsing the embedded JSON. In addition, where a pre-installed
 headless Chromium with Node Playwright is available (no dependency is added for
 this), a real-browser smoke test runs with the 3Dmol CDN blocked and confirms
 the 2D map stays interactive — mouse click selection, roving-tabindex keyboard
-navigation, symmetric highlighting, and reset all work, with no uncaught page
-error; that test skips cleanly where no such browser is present. No test claims
-that *3D* in-browser rendering was exercised.
+navigation (including Ctrl+End and row-relative Home), the ARIA grid structure
+(`aria-rowcount`/`aria-colcount`, row groups, a single tab stop), symmetric
+highlighting, reset (clearing `aria-selected` and leaving one tab stop), and the
+live region all work, with no uncaught page error.
+
+**Failure classification (phase 4C.2).** Browser *availability* is established by
+an explicit runtime probe — Node Playwright must import *and* a Chromium must
+actually launch and close — which runs **before** the application test. The test
+skips only when that probe shows the runtime is genuinely unavailable. Once
+availability is established, a nonzero application-test exit, a page error, a
+missing element, a selection or accessibility failure, or an assertion failure
+is a real **test failure, not a skip**. The CDN-blocked fallback is what this
+test verifies; no test claims that normal (CDN-loaded) *3D* in-browser rendering
+was exercised, because that would require a separate, successful CDN-loaded
+browser run.
 
 ### Limitations
 
