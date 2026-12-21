@@ -593,6 +593,33 @@ with triangles on both axes plus faint guide lines. The file is self-contained
 (no JavaScript, no external assets) and is valid XML parseable by the stdlib
 `xml.etree.ElementTree`; all text is XML-escaped. Output is deterministic.
 
+### Input validation
+
+Both renderers validate their arguments before performing geometry or touching
+the filesystem, raising `GeometryVisualizationError` (a `ValueError` subclass)
+on a bad request — so an invalid call never leaves a directory or a partial
+file behind:
+
+- **Renderer dimensions.** `cell`, and `tick_interval` when it is given, must be
+  strict positive integers. Booleans, floats, strings, zero, and negatives are
+  rejected (a zero tick interval can never reach a modulo-by-zero). Passing
+  `tick_interval=None` preserves the automatic default (5 for ≤ 60 positions,
+  else 10).
+- **Target positions.** Each target must be an actual integer in the 1-based
+  range `1..n_positions`. A float such as `2.8` is rejected, never truncated to
+  `2`; an out-of-range target is an error, never silently dropped. Repeated
+  valid targets are de-duplicated deterministically, so each unique position is
+  marked exactly once per axis.
+- **Contact-map shape.** The supplied `CAContactMap` must be internally
+  consistent (`n_positions` residues and an `n_positions × n_positions` value
+  grid); an inconsistent map raises a clear error instead of leaking an
+  `IndexError`. Contacts and distances are never recomputed.
+
+The CLI validates all inputs — chain, contact cutoff, minimum separation,
+neighborhood cutoff, and target positions — **before** creating the output
+directory. On any invalid input it prints an error, exits non-zero, and creates
+no output directory and no partial HTML or SVG file.
+
 ### CLI — `scripts/view_gb1_geometry.py`
 
 ```

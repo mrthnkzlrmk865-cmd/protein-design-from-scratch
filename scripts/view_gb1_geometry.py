@@ -29,6 +29,7 @@ from visualization.structure_geometry import (
     GeometryError,
     compute_ca_distance_matrix,
     compute_ca_contact_map,
+    ca_neighborhoods,
     DEFAULT_CONTACT_CUTOFF,
     DEFAULT_MIN_SEPARATION,
     DEFAULT_NEIGHBORHOOD_CUTOFF,
@@ -37,6 +38,7 @@ from visualization.structure_geometry import (
 from visualization.geometry_visualization import (
     visualize_geometry,
     render_contact_map_svg,
+    GeometryVisualizationError,
 )
 from visualization.py3dmol_viewer import ViewerError
 
@@ -87,12 +89,31 @@ def main(argv: list[str] | None = None) -> int:
     html_path = out_dir / "gb1_geometry_view.html"
     svg_path = out_dir / "ca_contact_map.svg"
 
+    # Validate every input BEFORE creating the output directory or writing any
+    # file, so invalid input leaves no directory and no partial HTML/SVG.
     try:
+        # 1. Load the structure and select the chain (validates the chain).
         structure = load_structure(args.structure)
         chain = structure.get_chain(args.chain)
+        # 2. Validate contact-map inputs (contact cutoff, min separation) and
+        #    build the distance matrix + contact map.
         dm = compute_ca_distance_matrix(chain)
         cm = compute_ca_contact_map(dm, cutoff=args.contact_cutoff,
                                     min_separation=args.min_separation)
+        # 3. Validate target positions and neighborhood parameters, reusing the
+        #    already-computed distance matrix (no extra geometry calculation):
+        #    an invalid neighborhood cutoff, min separation, or out-of-range
+        #    target raises here, before any output is created.
+        ca_neighborhoods(dm, args.positions,
+                         cutoff=args.neighborhood_cutoff,
+                         min_separation=args.min_separation)
+    except (StructureParseError, GeometryError, ViewerError,
+            GeometryVisualizationError, FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    # 4. All inputs are valid -> create the output directory and generate.
+    try:
         out_dir.mkdir(parents=True, exist_ok=True)
         report = visualize_geometry(
             structure, out_html=html_path, chain=args.chain,
@@ -102,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         render_contact_map_svg(cm, svg_path, target_positions=args.positions)
     except (StructureParseError, GeometryError, ViewerError,
-            FileNotFoundError, ValueError) as exc:
+            GeometryVisualizationError, FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
