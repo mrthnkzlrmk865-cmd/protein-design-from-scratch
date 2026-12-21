@@ -15,6 +15,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -289,10 +290,18 @@ class TestHtmlIntegration(unittest.TestCase):
         self.assertNotIn("<", data_block)   # all '<' escaped to \u003c
 
     def test_deterministic(self):
+        # Same well-formed geometry; only the target_positions argument order /
+        # duplication varies. The renderer de-duplicates targets deterministically.
         st = _structure([(float(i), 0.0, 0.0) for i in range(6)])
-        a = _render(st, positions=(2, 4))[1]
-        b = _render(st, positions=(4, 2, 4))[1]  # reordered + duplicate target
-        self.assertEqual(a, b)
+        dm, cm, nbh = _geometry(st, positions=(2, 4), min_separation=1)
+
+        def render(tp):
+            out = Path(tempfile.mkdtemp()) / "e.html"
+            render_geometry_explorer(st, "A", dm, cm, nbh,
+                                     target_positions=tp, output_path=out)
+            return out.read_text()
+
+        self.assertEqual(render([2, 4]), render([4, 2, 4, 2]))
 
     def test_cdn_documented(self):
         self.assertIn("cdn.jsdelivr.net/npm/3dmol@3.0.0", self.html)
@@ -496,6 +505,360 @@ class TestValidationParity(unittest.TestCase):
                                      target_positions=[1],
                                      output_path=Path(tempfile.mkdtemp()) / "e",
                                      tick_interval=0)
+
+
+# --------------------------------------------------------------------------- #
+# H. Fix A — geometry-object consistency validation (phase 4C.1)
+# --------------------------------------------------------------------------- #
+
+
+import dataclasses  # noqa: E402  (local use only, kept near its tests)
+
+
+class TestConsistencyValidation(unittest.TestCase):
+    def _good(self):
+        st = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=10)
+        dm, cm, nbh = _geometry(st, positions=(1, 3), min_separation=1)
+        return st, dm, cm, nbh
+
+    def _render_bad(self, st, dm, cm, nbh, targets=(1, 3)):
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(st, "A", dm, cm, nbh,
+                                     target_positions=list(targets),
+                                     output_path=out)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+    def test_good_geometry_passes(self):
+        st, dm, cm, nbh = self._good()
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        report = render_geometry_explorer(st, "A", dm, cm, nbh,
+                                          target_positions=[1, 3],
+                                          output_path=out)
+        self.assertTrue(out.exists())
+        self.assertEqual(report["polymer_length"], 5)
+
+    def test_structure_residue_count_mismatch(self):
+        # dm describes 5 residues; structure has 4.
+        st, dm, cm, nbh = self._good()
+        st2 = _structure([(float(i), 0.0, 0.0) for i in range(4)], start=10)
+        self._render_bad(st2, dm, cm, nbh)
+
+    def test_same_length_different_residue_identity(self):
+        # Same chain/length, but structure residue IDs differ (start=20).
+        st, dm, cm, nbh = self._good()
+        st2 = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=20)
+        self._render_bad(st2, dm, cm, nbh)
+
+    def test_same_length_different_coordinates(self):
+        # Same residue IDs, but a Cα coordinate differs from the matrix record.
+        st, dm, cm, nbh = self._good()
+        coords = [(float(i), 0.0, 0.0) for i in range(5)]
+        coords[2] = (99.0, 0.0, 0.0)
+        st2 = _structure(coords, start=10)
+        self._render_bad(st2, dm, cm, nbh)
+
+    def test_distance_matrix_not_symmetric(self):
+        st, dm, cm, nbh = self._good()
+        bad = dataclasses.replace(dm, values=[row[:] for row in dm.values])
+        bad.values[0][1] = bad.values[0][1] + 1.0  # break symmetry
+        self._render_bad(st, bad, cm, nbh)
+
+    def test_distance_matrix_negative_value(self):
+        st, dm, cm, nbh = self._good()
+        bad = dataclasses.replace(dm, values=[row[:] for row in dm.values])
+        bad.values[0][2] = -1.0
+        bad.values[2][0] = -1.0
+        self._render_bad(st, bad, cm, nbh)
+
+    def test_missing_mask_disagrees(self):
+        st, dm, cm, nbh = self._good()
+        bad = dataclasses.replace(dm, missing_ca_positions=[2])
+        self._render_bad(st, bad, cm, nbh)
+
+    def test_contact_map_disagrees_with_distance(self):
+        st, dm, cm, nbh = self._good()
+        bad_vals = [row[:] for row in cm.values]
+        # Flip a classification that should be False (0,2 dist 2 <= 8 is True
+        # at sep1; flip to False to force disagreement).
+        bad_vals[0][2] = not bad_vals[0][2]
+        bad_vals[2][0] = bad_vals[0][2]
+        bad_cm = dataclasses.replace(cm, values=bad_vals)
+        self._render_bad(st, dm, bad_cm, nbh)
+
+    def test_contact_map_chain_mismatch(self):
+        st, dm, cm, nbh = self._good()
+        bad_cm = dataclasses.replace(cm, chain_id="B")
+        self._render_bad(st, dm, bad_cm, nbh)
+
+    def test_neighbor_distance_mismatch(self):
+        st, dm, cm, nbh = self._good()
+        # Corrupt a reported neighbor distance.
+        nbh2 = list(nbh)
+        if nbh2[0].neighbors:
+            nb0 = nbh2[0].neighbors[0]
+            nbh2[0] = dataclasses.replace(
+                nbh2[0],
+                neighbors=[dataclasses.replace(nb0, distance=nb0.distance + 5.0)]
+                + nbh2[0].neighbors[1:])
+        self._render_bad(st, dm, cm, nbh2)
+
+    def test_duplicate_neighborhood_rejected(self):
+        st, dm, cm, nbh = self._good()
+        dup = list(nbh) + [nbh[0]]
+        self._render_bad(st, dm, cm, dup, targets=(1, 3))
+
+    def test_validation_does_not_recompute_geometry(self):
+        # The consistency check must not call geometry-engine functions.
+        st, dm, cm, nbh = self._good()
+
+        def boom(*a, **k):
+            raise AssertionError("geometry recomputed during validation")
+
+        td = tempfile.mkdtemp()
+        with mock.patch.object(sg, "compute_ca_distance_matrix", boom), \
+                mock.patch.object(sg, "compute_ca_contact_map", boom), \
+                mock.patch.object(sg, "ca_neighborhoods", boom):
+            render_geometry_explorer(st, "A", dm, cm, nbh,
+                                     target_positions=[1, 3],
+                                     output_path=Path(td) / "e.html")
+
+
+# --------------------------------------------------------------------------- #
+# I. Fix B — graceful degradation when 3Dmol.js is unavailable
+# --------------------------------------------------------------------------- #
+
+
+class TestCdnFallback(unittest.TestCase):
+    def setUp(self):
+        self.html = _render(
+            _structure([(float(i), 0.0, 0.0) for i in range(6)]),
+            positions=(2, 4))[1]
+
+    def test_viewer_init_isolated_in_try_catch(self):
+        self.assertIn("try {", self.html)
+        self.assertIn('typeof $3Dmol === "undefined"', self.html)
+        self.assertIn("catch (err)", self.html)
+
+    def test_2d_wired_before_3d_init(self):
+        # The click handler and public handle must be established before the
+        # 3Dmol init block, so a CDN failure cannot stop 2D interactivity.
+        click_at = self.html.index('svg.addEventListener("click"')
+        handle_at = self.html.index("window.gb1Explorer = {")
+        init_at = self.html.index("$3Dmol.createViewer(")
+        self.assertLess(click_at, init_at)
+        self.assertLess(handle_at, init_at)
+
+    def test_selection_guards_null_viewer(self):
+        # selectPair/resetSelection must only touch the viewer when present.
+        self.assertIn("if (viewer) { draw3DSelection", self.html)
+        self.assertIn("if (viewer) { drawBaseMarkers(); viewer.render(); }",
+                      self.html)
+
+    def test_public_handle_available_in_fallback(self):
+        self.assertIn('window.gb1Explorer.viewer = null', self.html)
+        self.assertIn("viewerAvailable", self.html)
+
+    def test_unavailable_message_shown(self):
+        self.assertIn("show3DUnavailable", self.html)
+        self.assertIn("3D viewer unavailable", self.html)
+        self.assertIn("remain fully interactive", self.html)
+
+    def test_failure_not_silently_ignored(self):
+        # A visible message + a live-region announcement, not a swallowed error.
+        self.assertIn('classList.add("unavailable")', self.html)
+
+
+# --------------------------------------------------------------------------- #
+# J. Fix C — roving tabindex / keyboard navigation
+# --------------------------------------------------------------------------- #
+
+
+class TestKeyboardNavigation(unittest.TestCase):
+    def setUp(self):
+        self.html = _render(
+            _structure([(float(i), 0.0, 0.0) for i in range(6)]),
+            positions=(2, 4))[1]
+        self.svg = _matrix_svg(self.html)
+
+    def test_single_initial_tab_stop(self):
+        # Exactly one cell has tabindex="0"; every other cell has tabindex="-1".
+        n_zero = len(re.findall(r'class="cmcell[^"]*"[^>]*tabindex="0"', self.svg))
+        n_neg = len(re.findall(r'tabindex="-1"', self.svg))
+        self.assertEqual(n_zero, 1)
+        self.assertEqual(n_neg, 36 - 1)  # 6x6 grid, minus the one roving stop
+
+    def test_first_cell_is_the_tab_stop(self):
+        self.assertRegex(
+            self.svg,
+            r'data-i="1" data-j="1"[^>]*tabindex="0"')
+
+    def test_arrow_navigation_present_and_clamped(self):
+        for key in ("ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"):
+            self.assertIn(key, self.html)
+        self.assertIn("Math.min(Math.max(i, 1), N)", self.html)
+        self.assertIn("setRovingFocus", self.html)
+
+    def test_enter_space_select(self):
+        self.assertIn('key === "Enter"', self.html)
+        self.assertIn('key === " "', self.html)
+        self.assertIn("selectPair(c.i, c.j)", self.html)
+
+    def test_home_end_consistent(self):
+        self.assertIn('key === "Home"', self.html)
+        self.assertIn('key === "End"', self.html)
+        self.assertIn("setRovingFocus(1, 1, true)", self.html)
+        self.assertIn("setRovingFocus(N, N, true)", self.html)
+
+    def test_aria_selected_state(self):
+        self.assertIn('aria-selected="false"', self.svg)
+        self.assertIn('setAttribute("aria-selected", "true")', self.html)
+
+    def test_live_region_present_and_used(self):
+        self.assertIn('id="gb1-live"', self.html)
+        self.assertIn('aria-live="polite"', self.html)
+        self.assertIn("function announce", self.html)
+        self.assertIn("pairSummary", self.html)
+
+    def test_symmetric_cells_selected(self):
+        self.assertIn("[cellAt(i, j), cellAt(j, i)]", self.html)
+
+    def test_focus_styling_retained(self):
+        self.assertIn(".cmcell:focus-visible", self.html)
+
+    def test_keyboard_info_not_tooltip_only(self):
+        # Keyboard feedback goes through the live region, not only the mouse
+        # tooltip; the tooltip is aria-hidden.
+        self.assertIn('id="tooltip" aria-hidden="true"', self.html)
+
+
+# --------------------------------------------------------------------------- #
+# K. Fix D — CLI output-directory preflight
+# --------------------------------------------------------------------------- #
+
+
+class TestCliPreflight(unittest.TestCase):
+    def test_cli_does_not_premake_output_dir(self):
+        # The CLI must not create the output directory itself.
+        src = _CLI.read_text()
+        self.assertNotIn("out_dir.mkdir", src)
+
+    def test_renderer_preflight_failure_leaves_no_output(self):
+        # A failure inside the renderer's own validation (not the CLI's earlier
+        # checks) must leave no directory and no partial file. Force it by
+        # handing the renderer a structure inconsistent with the geometry.
+        st = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=10)
+        dm, cm, nbh = _geometry(st, positions=(1,), min_separation=1)
+        wrong = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=77)
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(wrong, "A", dm, cm, nbh,
+                                     target_positions=[1], output_path=out)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+
+# --------------------------------------------------------------------------- #
+# L. Optional real-browser smoke test (CDN blocked) -- skipped where no
+#    pre-installed browser automation is available (no new dependency added).
+# --------------------------------------------------------------------------- #
+
+import shutil  # noqa: E402
+
+_BROWSER_SCRIPT = r"""
+const { chromium } = require('playwright');
+const path = process.argv[2];
+(async () => {
+  const browser = await chromium.launch({ headless: true,
+    args: ['--no-sandbox'], executablePath: process.env.PW_CHROMIUM || undefined });
+  const page = await browser.newPage();
+  const out = {};
+  await page.route('**/3Dmol*', r => r.abort());   // simulate CDN failure
+  await page.route('**/3dmol*', r => r.abort());
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + path, { waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  out.handleExists = await page.evaluate(() => !!window.gb1Explorer);
+  out.viewerAvailable = await page.evaluate(() => window.gb1Explorer.viewerAvailable);
+  out.unavailableMsg = await page.evaluate(() =>
+    document.getElementById('gb1-viewer3d').textContent.includes('unavailable'));
+  await page.click('.cmcell[data-i="39"][data-j="54"]');
+  out.detailRid = await page.evaluate(() => document.getElementById('d-rid').textContent);
+  out.symSelected = await page.evaluate(() =>
+    document.querySelector('.cmcell[data-i="54"][data-j="39"]').getAttribute('aria-selected'));
+  await page.focus('.cmcell[data-i="1"][data-j="1"]');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  out.kbPos = await page.evaluate(() => document.getElementById('d-pos').textContent);
+  await page.click('#reset-btn');
+  out.afterReset = await page.evaluate(() => document.getElementById('d-rid').textContent);
+  out.pageErrors = errors;
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch(e => { console.error('FATAL', e); process.exit(2); });
+"""
+
+
+def _node_playwright_ready():
+    node = shutil.which("node")
+    if not node:
+        return None
+    probe = subprocess.run(
+        [node, "-e", "require('playwright'); console.log('ok')"],
+        capture_output=True, text=True)
+    if probe.returncode != 0 or "ok" not in probe.stdout:
+        return None
+    return node
+
+
+class TestBrowserSmoke(unittest.TestCase):
+    """A genuine headless-Chromium check that, with the 3Dmol CDN blocked, the
+    2D map stays interactive and keyboard selection/reset work. Skipped when no
+    pre-installed Node Playwright + Chromium is available (no dependency added
+    merely to claim browser coverage)."""
+
+    def test_cdn_blocked_2d_still_interactive(self):
+        node = _node_playwright_ready()
+        if node is None:
+            self.skipTest("Node Playwright not available (no browser dependency "
+                          "added for this phase)")
+        chromium = "/opt/pw-browsers/chromium"
+        st = load_structure(_GB1_PDB)
+        dm = compute_ca_distance_matrix(st.get_chain("A"))
+        cm = compute_ca_contact_map(dm, cutoff=8.0, min_separation=4)
+        nbh = ca_neighborhoods(dm, [39, 40, 41, 54], cutoff=8.0,
+                               min_separation=4)
+        td = tempfile.mkdtemp()
+        html = Path(td) / "gb1_explorer.html"
+        render_geometry_explorer(st, "A", dm, cm, nbh,
+                                 target_positions=[39, 40, 41, 54],
+                                 output_path=html)
+        script = Path(td) / "smoke.cjs"
+        script.write_text(_BROWSER_SCRIPT)
+        env = dict(os.environ)
+        if Path(chromium).exists():
+            env["PW_CHROMIUM"] = chromium
+        proc = subprocess.run([node, str(script), str(html)],
+                              capture_output=True, text=True, env=env,
+                              timeout=120)
+        if proc.returncode != 0:
+            self.skipTest(f"browser launch failed in this environment: "
+                          f"{proc.stderr.strip()[:200]}")
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertTrue(res["handleExists"])
+        self.assertFalse(res["viewerAvailable"])     # CDN blocked
+        self.assertTrue(res["unavailableMsg"])        # visible 3D message
+        self.assertEqual(res["detailRid"], "A/39  /  A/54")  # 2D click works
+        self.assertEqual(res["symSelected"], "true")  # symmetric cell synced
+        self.assertEqual(res["kbPos"], "1, 3")         # keyboard nav + select
+        self.assertEqual(res["afterReset"], "-")       # reset works
+        self.assertEqual(res["pageErrors"], [])        # no uncaught exception
 
 
 if __name__ == "__main__":

@@ -716,15 +716,59 @@ The standalone Phase 4B SVG (`render_contact_map_svg`) and 3D viewer
 
 ### 2D → 3D pair selection
 
-Every valid matrix cell is selectable by mouse or keyboard (Enter/Space; cells
-are focusable with ARIA labels and visible focus styling). On hover a tooltip
-shows the position pair, both amino acids, both `ResidueId`s, the Cα distance
-(or “N/A”), and the contact classification. On click the cell, the detail panel,
-and the 3D selection update together; the symmetric cell `(j, i)` is kept in
-sync. Contact-map cell semantics are exactly Phase 4B's — `True` contact,
-`False` valid non-contact, `None` missing Cα — with the excluded near-diagonal
-band recovered from `min_separation`; a missing measurement is never shown as a
-non-contact.
+Every valid matrix cell is selectable by mouse or keyboard. On click, the cell,
+the detail panel, and (when available) the 3D selection update together; the
+symmetric cell `(j, i)` is kept in sync and both carry `aria-selected="true"`.
+On hover a supplementary mouse tooltip shows the position pair, both amino
+acids, both `ResidueId`s, the Cα distance (or “N/A”), and the contact
+classification. Contact-map cell semantics are exactly Phase 4B's — `True`
+contact, `False` valid non-contact, `None` missing Cα — with the excluded
+near-diagonal band recovered from `min_separation`; a missing measurement is
+never shown as a non-contact.
+
+### Keyboard navigation and accessibility (phase 4C.1)
+
+The grid uses a **roving-tabindex** pattern: exactly one cell is in the tab
+order at a time (the rest are `tabindex="-1"`), so the 3,136-cell matrix is a
+single tab stop rather than thousands. Arrow keys move focus between adjacent
+cells (clamped to the matrix boundaries), Home/End jump to the first/last cell,
+and Enter or Space selects the focused pair. Mouse selection is unchanged.
+Keyboard users do not depend on the mouse tooltip: focus and selection announce
+the focused pair — positions, `ResidueId`s, amino acids, distance availability,
+and classification — through a polite `aria-live` region, and selected cells
+expose `aria-selected`. Visible focus styling is retained.
+
+### Graceful degradation when 3Dmol.js is unavailable (phase 4C.1)
+
+The 2D interface is wired **before** the 3D viewer is initialized, and the
+viewer init is isolated in a `try/catch`. If `$3Dmol` is missing or
+`createViewer` fails (e.g. the CDN is blocked), the 2D contact map stays fully
+interactive (mouse + keyboard selection, symmetric highlighting, detail panel,
+reset), the 3D panel shows a clear, visible “3D viewer unavailable” message (the
+failure is never silently swallowed), and no uncaught exception stops the page.
+The stable `window.gb1Explorer` handle still exists in fallback mode — its
+`viewer` field is `null` and `viewerAvailable` is `false`, but `selectPair()`
+and `resetSelection()` remain usable. When 3Dmol.js loads normally, the full 3D
+rendering, pair highlighting, baseline styling, missing-Cα behavior, and
+diagonal-marker de-duplication are preserved.
+
+### Geometry-object consistency validation (phase 4C.1)
+
+`render_geometry_explorer()` is a public API that accepts a `Structure`, a
+`CADistanceMatrix`, a `CAContactMap`, neighborhood results, and an explicit
+chain. Before any filesystem work it runs a deep **consistency check** (a pure
+comparison — it recomputes no distances and calls no geometry-engine function):
+the requested chain must exist; the structure's polymer residues must match the
+distance-matrix records position-by-position in `ResidueId`, amino acid, and Cα
+presence/coordinates; the distance matrix must be a symmetric N×N grid of
+finite, non-negative values whose missing mask agrees with the coordinate
+records; the contact map must share the chain, residue order, identities, and
+missing mask, and its classifications must agree with the supplied distances,
+cutoff, and minimum-separation; and the neighborhoods must have unique, in-range
+targets with identities, missing-Cα flags, neighbor identities, distances,
+cutoffs, and separations all consistent with the matrix. Any mismatch raises
+`GeometryVisualizationError` (never a leaked `IndexError`/`AttributeError`) and
+writes nothing.
 
 ### Position → ResidueId resolution
 
@@ -777,26 +821,36 @@ Defaults: `data/pdb_cache/1PGB.pdb`, chain A, targets 39/40/41/54, contact and
 neighborhood cutoffs 8.0 Å, minimum separation 4. Writes
 `outputs/geometry_explorer/gb1_explorer.html` (git-ignored). Arguments:
 `--structure`, `--chain`, `--positions`, `--contact-cutoff`,
-`--neighborhood-cutoff`, `--min-separation`, `--out-dir`. All inputs are
-validated (with the Phase 4B.1 rules) before the output directory is created; on
-invalid input the CLI exits non-zero with a message and writes no directory and
-no partial file.
+`--neighborhood-cutoff`, `--min-separation`, `--out-dir`. The CLI loads the
+structure and computes the geometry once, validates every input, and then calls
+`render_geometry_explorer()`, which owns output-directory creation **after** its
+own validation passes. The CLI no longer pre-creates the output directory, so a
+rejected structure, mismatched geometry object, invalid target/cutoff, or a
+serialization/preflight failure leaves no directory and no partial file; invalid
+input exits non-zero with a message.
 
-### CDN / offline and browser-testing limitations
+### CDN / offline and browser-testing
 
 The 3D panel loads 3Dmol.js from `cdn.jsdelivr.net`, so the page is
 self-contained in data but **requires an internet connection to render the 3D
-structure — it is not fully offline**. The explorer's HTML/JS wiring and data
-block are verified by structural inspection and by parsing the embedded JSON;
-**no browser-level interaction test is run** (the CDN is not reachable from the
-test sandbox), so no claim is made that in-browser rendering or clicking was
-exercised.
+structure — it is not fully offline. The 2D contact map and the pair-detail
+panel remain fully usable without the CDN** (see graceful degradation above).
+
+The explorer's HTML/JS wiring and data block are verified by structural
+inspection and by parsing the embedded JSON. In addition, where a pre-installed
+headless Chromium with Node Playwright is available (no dependency is added for
+this), a real-browser smoke test runs with the 3Dmol CDN blocked and confirms
+the 2D map stays interactive — mouse click selection, roving-tabindex keyboard
+navigation, symmetric highlighting, and reset all work, with no uncaught page
+error; that test skips cleanly where no such browser is present. No test claims
+that *3D* in-browser rendering was exercised.
 
 ### Limitations
 
 - Visualization and data inspection only; Cα-only geometry; a contact or a
   selected pair is a spatial distance threshold, not a chemical or biological
   interaction.
-- Requires the 3Dmol.js CDN for 3D rendering (not fully offline).
+- The 3D panel requires the 3Dmol.js CDN (not fully offline); the 2D map and
+  detail panel work without it.
 - GB1 1PGB reference only; no design, docking, mutation ranking, or binding
   prediction.
