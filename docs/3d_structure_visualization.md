@@ -824,6 +824,46 @@ groups), so the row grouping does not break mouse or keyboard handlers, and the
 symmetric `(i, j)` / `(j, i)` selection and `aria-selected` synchronization are
 preserved.
 
+### Public-API input contract (phase 4C.3)
+
+`render_geometry_explorer()` validates caller-supplied objects in a deliberate
+order, so a malformed input always raises `GeometryVisualizationError` and never
+leaks a native `TypeError`/`AttributeError`/`IndexError`/`KeyError`/`OverflowError`,
+and never creates an output directory or a partial file:
+
+1. **Top-level object types.** `structure` must be a `Structure`,
+   `distance_matrix` a `CADistanceMatrix`, and `contact_map` a `CAContactMap` —
+   checked before any attribute access, so `None`, a dict, an unrelated object,
+   or the wrong model class is rejected cleanly.
+2. **Chain argument** — a non-empty string.
+3. **Nested containers and records.** `residues` must be a supported sequence
+   (list/tuple, not a string/bytes/dict) of `ResidueCoordinate`s; each record's
+   `sequence_position` a genuine int, `residue_id` a `ResidueId`, `amino_acid` a
+   one-letter code, and `coordinates` either `None` or a length-3 sequence of
+   finite numbers. `values` must be an N×N sequence of row sequences, and the
+   missing-coordinate lists duplicate-free integer sequences. A `None` row, a
+   missing residues collection, or a non-`ResidueCoordinate` entry is rejected
+   rather than leaking a native exception.
+4. **Neighborhoods iterable.** A valid iterable (including a generator) is
+   materialized exactly once and reused for validation, rendering, and the
+   report; `None`, a non-iterable, a string, or bytes is rejected. Inside each
+   `NeighborhoodResult`, the `neighbors` collection itself must be a list/tuple —
+   `None`, a string, or a dict is rejected, never silently coerced to an empty
+   list.
+5. A **missing requested chain** (`Structure.get_chain` raising
+   `StructureParseError`) is normalized to `GeometryVisualizationError` at the
+   boundary, preserving the original exception as its cause. No broad
+   `except` swallows unrelated programming errors.
+
+**Overflow-safe numeric policy.** All numeric fields (contact-map cutoff,
+neighborhood cutoff, distance-matrix values, neighbor distances, and Cα
+coordinates) share one contract: a value must be a genuine real number (never a
+`bool`), finite, and representable as a `float`. Python `float`s are checked with
+`math.isfinite`; Python `int`s are arbitrary precision and can never be NaN/inf,
+but one too large to convert to a `float` would raise `OverflowError` in that
+check, so such a non-representable integer is rejected deterministically as a
+`GeometryVisualizationError` instead of letting the `OverflowError` escape.
+
 ### Position → ResidueId resolution
 
 Selection resolves polymer position `i` through the supplied

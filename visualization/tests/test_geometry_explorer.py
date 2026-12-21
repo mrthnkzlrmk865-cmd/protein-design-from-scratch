@@ -35,6 +35,9 @@ from visualization.structure_geometry import (
     ca_neighborhoods,
     Neighbor,
     NeighborhoodResult,
+    CADistanceMatrix,
+    CAContactMap,
+    ResidueCoordinate,
 )
 from visualization.geometry_explorer import render_geometry_explorer
 from visualization.geometry_visualization import GeometryVisualizationError
@@ -929,6 +932,226 @@ class TestStrictParameterValidation(unittest.TestCase):
                                  target_positions=[1, 3], output_path=out)
         self.assertTrue(out.exists())
         self.assertEqual(calls["n"], 1)
+
+
+# --------------------------------------------------------------------------- #
+# H3. Phase 4C.3 — public-API type safety and malformed-input hardening
+# --------------------------------------------------------------------------- #
+
+
+class TestPublicApiInputContract(unittest.TestCase):
+    """Malformed caller-supplied objects at the public ``render_geometry_explorer``
+    boundary always raise ``GeometryVisualizationError`` (never a leaked
+    ``TypeError``/``AttributeError``/``IndexError``/``KeyError``/``OverflowError``)
+    and never create an output directory or a partial HTML file."""
+
+    def _good(self, positions=(1, 3)):
+        st = _structure([(float(i), 0.0, 0.0) for i in range(5)], start=10)
+        dm, cm, nbh = _geometry(st, positions=positions, min_separation=1)
+        return st, dm, cm, list(nbh)
+
+    def _reject(self, st, chain, dm, cm, nbh, targets=(1, 3)):
+        td = tempfile.mkdtemp()
+        out = Path(td) / "nested" / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(st, chain, dm, cm, nbh,
+                                     target_positions=list(targets),
+                                     output_path=out)
+        self.assertFalse(out.exists())
+        self.assertFalse(out.parent.exists())
+
+    # ---- Fix A: top-level object types -------------------------------------- #
+    def test_distance_matrix_none(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", None, cm, nbh)
+
+    def test_distance_matrix_unrelated_object(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", {"values": []}, cm, nbh)
+
+    def test_distance_matrix_wrong_model_class(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", cm, cm, nbh)   # a CAContactMap where a dm is wanted
+
+    def test_contact_map_none(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, None, nbh)
+
+    def test_contact_map_unrelated_object(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, object(), nbh)
+
+    def test_contact_map_wrong_model_class(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, dm, nbh)   # a CADistanceMatrix where a cm wanted
+
+    def test_structure_not_a_structure(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(None, "A", dm, cm, nbh)
+
+    def test_chain_not_a_string(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, 1, dm, cm, nbh)
+
+    def test_chain_empty_string(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "", dm, cm, nbh)
+
+    # ---- Fix B: internal containers and records ----------------------------- #
+    def test_distance_matrix_residues_not_sequence(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dataclasses.replace(dm, residues=None), cm, nbh)
+
+    def test_distance_matrix_values_not_sequence(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dataclasses.replace(dm, values=None), cm, nbh)
+
+    def test_distance_matrix_malformed_row(self):
+        st, dm, cm, nbh = self._good()
+        vals = [row[:] for row in dm.values]
+        vals[0] = None
+        self._reject(st, "A", dataclasses.replace(dm, values=vals), cm, nbh)
+
+    def test_distance_matrix_non_residuecoordinate_entry(self):
+        st, dm, cm, nbh = self._good()
+        res = list(dm.residues)
+        res[0] = {"sequence_position": 1}
+        self._reject(st, "A", dataclasses.replace(dm, residues=res), cm, nbh)
+
+    def test_contact_map_residues_not_sequence(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, dataclasses.replace(cm, residues="abc"), nbh)
+
+    def test_contact_map_values_not_sequence(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, dataclasses.replace(cm, values=None), nbh)
+
+    def test_contact_map_malformed_row(self):
+        st, dm, cm, nbh = self._good()
+        cvals = [row[:] for row in cm.values]
+        cvals[1] = None
+        self._reject(st, "A", dm, dataclasses.replace(cm, values=cvals), nbh)
+
+    def test_contact_map_non_residuecoordinate_entry(self):
+        st, dm, cm, nbh = self._good()
+        res = list(cm.residues)
+        res[2] = object()
+        self._reject(st, "A", dm, dataclasses.replace(cm, residues=res), nbh)
+
+    def test_coordinates_wrong_length(self):
+        st, dm, cm, nbh = self._good()
+        res = list(dm.residues)
+        res[0] = dataclasses.replace(res[0], coordinates=(0.0, 0.0))
+        self._reject(st, "A", dataclasses.replace(dm, residues=res), cm, nbh)
+
+    # ---- Fix B: NeighborhoodResult.neighbors collection --------------------- #
+    def test_neighbors_none(self):
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], neighbors=None)
+        self._reject(st, "A", dm, cm, nbh)
+
+    def test_neighbors_string(self):
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], neighbors="not a list")
+        self._reject(st, "A", dm, cm, nbh)
+
+    def test_neighbors_dict(self):
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], neighbors={"a": 1})
+        self._reject(st, "A", dm, cm, nbh)
+
+    def test_neighbors_tuple_accepted(self):
+        # A tuple is a supported sequence container and must be accepted.
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], neighbors=tuple(nbh[0].neighbors))
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        render_geometry_explorer(st, "A", dm, cm, nbh,
+                                 target_positions=[1, 3], output_path=out)
+        self.assertTrue(out.exists())
+
+    # ---- Fix B: missing chain normalized ------------------------------------ #
+    def test_missing_chain_normalized(self):
+        st, dm, cm, nbh = self._good()
+        # dm/cm are chain A; request a chain the structure does not contain. The
+        # chain-mismatch guard fires first, but even a matching request to an
+        # absent chain must surface as GeometryVisualizationError, not
+        # StructureParseError.
+        dmB = dataclasses.replace(dm, chain_id="B")
+        cmB = dataclasses.replace(cm, chain_id="B")
+        self._reject(st, "B", dmB, cmB, nbh)
+
+    # ---- Fix D: iterable boundary ------------------------------------------- #
+    def test_neighborhoods_none(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, cm, None)
+
+    def test_neighborhoods_non_iterable(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, cm, 42)
+
+    def test_neighborhoods_string_rejected(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, cm, "nbh")
+
+    def test_neighborhoods_bytes_rejected(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, cm, b"nbh")
+
+    # ---- Fix C: overflow-safe numeric validation ---------------------------- #
+    def test_very_large_integer_contact_cutoff(self):
+        st, dm, cm, nbh = self._good()
+        self._reject(st, "A", dm, dataclasses.replace(cm, cutoff=10 ** 400), nbh)
+
+    def test_very_large_integer_neighborhood_cutoff(self):
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nbh[0] = dataclasses.replace(nbh[0], cutoff=10 ** 400)
+        self._reject(st, "A", dm, cm, nbh)
+
+    def test_very_large_integer_distance(self):
+        st, dm, cm, nbh = self._good()
+        vals = [row[:] for row in dm.values]
+        vals[0][2] = 10 ** 400
+        vals[2][0] = 10 ** 400
+        self._reject(st, "A", dataclasses.replace(dm, values=vals), cm, nbh)
+
+    def test_very_large_integer_neighbor_distance(self):
+        st, dm, cm, nbh = self._good()
+        nbh = list(nbh)
+        nb0 = nbh[0].neighbors[0]
+        bad = dataclasses.replace(nb0, distance=10 ** 400)
+        nbh[0] = dataclasses.replace(
+            nbh[0], neighbors=[bad] + list(nbh[0].neighbors[1:]))
+        self._reject(st, "A", dm, cm, nbh)
+
+    def test_non_finite_coordinate_rejected(self):
+        st, dm, cm, nbh = self._good()
+        res = list(dm.residues)
+        res[0] = dataclasses.replace(res[0], coordinates=(float("inf"), 0.0, 0.0))
+        self._reject(st, "A", dataclasses.replace(dm, residues=res), cm, nbh)
+
+    def test_nan_coordinate_rejected(self):
+        st, dm, cm, nbh = self._good()
+        res = list(dm.residues)
+        res[0] = dataclasses.replace(res[0], coordinates=(float("nan"), 0.0, 0.0))
+        self._reject(st, "A", dataclasses.replace(dm, residues=res), cm, nbh)
+
+    def test_no_overflow_error_leaks(self):
+        # Specifically assert the public error type, not merely "some exception",
+        # for an over-large integer that would raise OverflowError via isfinite().
+        st, dm, cm, nbh = self._good()
+        td = tempfile.mkdtemp()
+        out = Path(td) / "e.html"
+        with self.assertRaises(GeometryVisualizationError):
+            render_geometry_explorer(st, "A", dm,
+                                     dataclasses.replace(cm, cutoff=10 ** 999),
+                                     nbh, target_positions=[1, 3],
+                                     output_path=out)
 
 
 # --------------------------------------------------------------------------- #
