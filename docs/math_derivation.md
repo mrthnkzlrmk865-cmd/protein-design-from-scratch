@@ -474,22 +474,69 @@ serbestliğinin bir yapayı (artifact) olabilir.
 
 ### 8.1 Veri ve Yöntem
 
-Kaynak: `fhalab/MLDE` GitHub deposundaki `Gb1Dataset.csv` — Wu et al. 2016
-(PNAS) tarafından yayınlanan, protein G B1 domaininin (56 kalıntı, PDB
-1PGB) dört pozisyonunda (V39, D40, G41, V54) doygunluk mutagenezi ile
-üretilmiş **149.361 gerçek deneysel varyant**, her biri gerçek bir Fitness
-skoruyla (girdi/seçilim-sonrası kopya sayısı oranı) etiketlenmiş.
+**Kaynak (türetilmiş veri zinciri).** Bu depodaki `data/GB1_Wu2016.csv`
+dosyası, `fhalab/MLDE` GitHub deposundaki `Gb1Dataset.csv` dosyasından
+türetilmiş bir kopyadır (türetilmiş kaynak). Orijinal deneysel veri şudur:
+
+> Wu NC, Dai L, Olson CA, Lloyd-Smith JO, Sun R. "Adaptation in protein
+> fitness landscapes is facilitated by indirect paths." *eLife*.
+> 2016;5:e16965. DOI: [10.7554/eLife.16965](https://doi.org/10.7554/eLife.16965).
+
+Bu çalışma, protein G B1 domaininin dört pozisyonunda (V39, D40, G41, V54)
+tüm $20^4 = 160.000$ kombinasyonu hedefleyen bir doygunluk-mutagenezi
+deneyidir. Bu, Olson ve ark. (2014, *Current Biology*) tarafından yayınlanan
+**ayrı** bir GB1 deneyinden (tekli + ikili mutantlar, aynı dört pozisyon
+değil) farklıdır; iki veri seti karıştırılmamalıdır. (Önceki sürümde bu veri
+yanlışlıkla "PNAS" olarak atfediliyordu; doğru dergi *eLife*'tır.)
+
+**Ölçümün (etiketin) anlamı.** eLife makalesine göre ölçülen "fitness", mRNA
+display ve dizileme-tabanlı zenginleştirme ile elde edilen; hem **katlanma
+kararlılığını** (katlanmış protein oranı) hem de **IgG-Fc bağlanma işlevini**
+yansıtan **assay'e-özgü, in-vitro bir bileşik ölçümdür**. WT'ye göre normalize
+edilir (WT fitness $= 1$; fitness $< 1$ WT'den daha düşük). Bu etiket **şunlar
+değildir:** saf bir bağlanma-affinitesi ölçümü; doğrudan bir $\Delta G$ ölçümü;
+organizmal fitness; evrensel bir "protein kalitesi" ölçüsü; ilgisiz proteinlere
+taşınabilir bir fitness ölçeği.
+
+**Kapsam (yerel veride doğrulandı).** Dosyada 149.361 kayıt vardır, hepsi
+benzersizdir (0 tekrar); teorik uzay $20^4 = 160.000$, eksik kombinasyon
+sayısı 10.639, kapsama %93,35'tir. (Tekliler eksiksiz: $4\times19=76$;
+ikililer 2.091/2.166; üçlüler 26.019/27.436; dörtlüler 121.174/130.321.)
+
+**Fitness sütununun tanımı (yerel veride doğrulandı).** CSV sütunları:
+`Count input` (seçilim öncesi kopya sayısı), `Count selected` (seçilim sonrası
+kopya sayısı) ve kaynak tarafından sağlanan `Fitness`. Ampirik olarak,
+kayıtların **~%99,94'ü** için `Fitness`, WT ile normalize edilmiş
+(WT $=1$) `(Count selected / Count input)` oranına eşittir. Düşük-sayımlı
+küçük bir azınlık varyant ise bu basit ilişkiyi izlemez. Bu sapmaların nedeni
+bu denetimde **belirlenmemiştir** ve bu kayıtlar için kaynak tarafındaki tam
+hesaplama **çözümsüz kalmıştır** (burada herhangi bir neden öne sürülmemektedir).
+Bu depo `Fitness` değerini **yeniden oluşturmaz**; kaynak tarafından sağlanan
+alanı olduğu gibi kullanır. Deponun uyguladığı tek dönüşüm, eğitim hedefi için
+`log1p(fitness)`'tir (bkz. §8.4).
 
 **Aşama A (donmuş Potts):** 56-kalıntılık WT arka planına 4 değişken
 pozisyon yerleştirilerek tam-uzunlukta diziler oluşturuldu; "Count
 selected" (seçilim sonrası kopya sayısı) ağırlığıyla 20.000 dizilik bir
 alt-küme örneklendi ve `PottsPLMOptimizer` bu ağırlıklı küme üzerinde
-eğitildi ($\lambda_J=0.1$, $\lambda_h=0.05$). Deneysel seçilim, doğal bir
-MSA'daki evrimsel seçilimin doğrudan analoğu olarak kullanıldı.
+eğitildi ($\lambda_J=0.1$, $\lambda_h=0.05$).
 
-**Aşama B (GNN residual):** Gerçek, held-out 5000/2000 eğitim/validasyon
-bölünmesiyle, `EpistasisGNN` gerçek deneysel Fitness değerlerine karşı
-supervised regresyonla eğitildi.
+> **Önemli yorum uyarısı.** Bu Potts modeli, **doğal evrimsel bir MSA'ya
+> değil, DMS kütüphanesinden türetilen istatistiksel bir temsile** dayanır:
+> girdi dağılımı, deneysel kütüphane tasarımı ve seçilim-türevli sayımlarla
+> (count_selected ağırlıkları) şekillenir. Dolayısıyla deneysel seçilim,
+> doğal bir MSA'daki evrimsel seçilimin **doğrudan analoğu değildir** ve bu
+> model, Pfam gibi doğal bir hizalamaya uydurulan bir Potts modeline
+> **eşdeğer olarak tanımlanmamalıdır**. Yorumu assay'e- ve veri-setine-özgüdür;
+> bu depodaki Pfam doğal-MSA deneyleri (koevolüsyon/temas tahmini bölümleri)
+> ile bu GB1 DMS deneyi **ayrı araştırma ortamlarıdır** ve sonuçları
+> birbirinin yerine kullanılmamalıdır.
+
+**Aşama B (GNN residual):** Dört pozisyonlu kombinatoryal uzay üzerinde
+**rastgele** 5000/2000 eğitim/validasyon bölünmesiyle (tek-seed varsayılan
+yapılandırma), `EpistasisGNN` gerçek deneysel Fitness değerlerine karşı
+supervised regresyonla eğitildi. (Potts-only tahminleri bu etiketlere karşı
+sıfır-atışlıdır; yalnızca GNN bu 5000 etiketle eğitilir.)
 
 ### 8.2 Yapısal Doğrulama
 
@@ -505,9 +552,23 @@ dörtlüsünün (39,40,41,54) uzaysal kümelenmesi doğrulandı:
 | 40-54 | 7.78 | Evet |
 | 41-54 | 5.64 | Evet |
 
-6 çiftin 5'i gerçek temas mesafesinde — literatürün bu dörtlüyü neden
-"epistatik hotspot" olarak tanımladığını doğrudan doğrulayan, bağımsız bir
-yapısal kanıt.
+6 çiftin 5'i gerçek temas mesafesinde — bu dörtlünün uzaysal olarak
+kümelendiğini gösteren bağımsız bir yapısal gözlem.
+
+> **Yapı ile etiket kaynağının ayrımı.** Bu depo yapısal geometri için PDB
+> **1PGB** dosyasını kullanır; Wu ve ark. (2016) makalesinin ilgili eki ise
+> PDB **1PGA**'ya atıf yapar. 1PGA ve 1PGB **ayrı PDB kayıtlarıdır**, ancak
+> ikisi de 56-kalıntılık protein G B1 domainini temsil eder: Gallagher ve ark.
+> (1994, *Biochemistry* 33:4721–4729) tarafından aynı yapısal çalışmada
+> tanımlanan **iki farklı kristal formudur**. Yayımlanan karşılaştırma, 56 Cα
+> atomu üzerinde yaklaşık **0,25 Å RMS sapma** bildirir (çözünürlükler: 1PGA
+> 2,07 Å, 1PGB 1,92 Å). Dolayısıyla bunlar birbiriyle **ilişkili ve çok benzer,
+> ama özdeş olmayan** kayıtlardır; birbirinin yerine kullanılmamalıdır. (Bu RMS
+> karşılaştırması yayımlanan bir değerdir; bu depo tarafından yeniden
+> hesaplanmamıştır.) Daha da önemlisi, buradaki yapısal mesafeler **etiketlerin
+> (Fitness değerlerinin) kaynağı değildir**: DMS etiketleri deneysel seçilimden
+> gelir; yapı yalnızca dörtlünün uzaysal yakınlığını betimlemek için kullanılan,
+> bağımsız bir yapısal referanstır.
 
 ### 8.3 Benchmark Sonuçları (Gerçek, Held-Out, N=2000)
 
@@ -516,6 +577,18 @@ yapısal kanıt.
 | **Potts-only (donmuş)** | **0.440** | **0.374** |
 | Potts + GNN residual | 0.317 | 0.264 |
 | Fark (GNN katkısı) | -0.123 | -0.110 |
+
+> **Sonuçların kapsamı ve statüsü.** Bu sayılar **tek bir gerçek DMS ailesi**
+> (GB1, dört pozisyon), dört-pozisyonlu kombinatoryal veri üzerinde
+> **rastgele** bir bölünme ve **tek-seed** bir yapılandırmadan gelir.
+> Depoda kaydedilmiş (commit edilmiş) bir model checkpoint'i yoktur
+> (`data/checkpoints/` gitignore'dadır), dolayısıyla bu tablo yeniden
+> üretilebilir bir eserden değil, bir çalıştırmadan rapor edilmiştir. Bu
+> değerler bir **assay-içi** sıralama ölçümüdür; assay'ler arasında veya
+> ProteinGym gibi harici kıyaslarla **doğrudan karşılaştırılabilir değildir**
+> ve bu denetimde bağımsız olarak **yeniden-üretilmemiştir**. "Önceden rapor
+> edilen", "bu depoda yeniden üretilen" ve "bağımsız olarak doğrulanan"
+> ayrımı korunmalıdır: aşağıdaki yorum **önceden rapor edilen** kategorisindedir.
 
 ### 8.4 Dürüst Bulgu: GNN Residual Performansı Kötüleştirdi
 
@@ -529,28 +602,35 @@ sonucudur. Üç bağımsız kanıt bunu doğruluyor:
    yok; bozulma **eğitimin kendisinden** kaynaklanıyor.
 2. **Ölçek/kararlılık sorunu ve düzeltmesi:** Ham Fitness dağılımı aşırı
    sağ-çarpık (skewness≈7.9); ham ölçekte MSE eğitimi optimizasyonu birkaç
-   uç değere odaklayıp sıralamayı bozuyordu. `log1p(fitness)` dönüşümü
-   (teorik gerekçe: basit iki-durumlu bir termodinamik modelde
-   $\Delta G \propto \log(\text{fitness})$) ve gradient clipping ile
-   eğitim kararlı hale getirildi, ama nihai korelasyon yine de
-   Potts-only'nin altında kaldı.
+   uç değere odaklayıp sıralamayı bozuyordu. `log1p(fitness)` dönüşümü ve
+   gradient clipping ile eğitim kararlı hale getirildi, ama nihai korelasyon
+   yine de Potts-only'nin altında kaldı. **`log1p` burada yalnızca sayısal
+   (hesaplama amaçlı) bir dönüşümdür**: aşırı sağ-çarpık hedefi sıkıştırıp MSE
+   eğitimini kararlı kılmak için kullanılır. Bunun bir termodinamik türetmeyle
+   ($\Delta G \propto \log(\text{fitness})$ gibi) **fiziksel bir gerekçesi
+   burada verilmemiştir**; belgelenmiş varsayımlar altında böyle bir tam türetme
+   sunulmadığından, dönüşüme fiziksel bir anlam atfedilmez. Etiketin anlamına
+   dair ayrı tartışma için bkz. §8.1 (katlanma + bağlanma bileşik ölçümü).
 3. **Görsel kanıt (`figures/gb1_epistatic_quartet_heatmap.png`):**
    Öğrenilen $\Delta_{ij}$, pozisyon 41'i içeren HER çift için neredeyse
    tekdüze şekilde çok büyük (~9.3), diğer çiftlerde küçük (~2.6) — 3D
    yapı pozisyon 41'i "hub" olarak ayırmıyor. Bu, Bölüm 7'de tartışılan
    gauge-serbest bir "düğüm-önyargısı" çözümüne işaret ediyor.
 
-**En olası açıklama:** GB1'in ölçülebilir epistazisi tamamen 4 pozisyonda
-yoğunlaşmış ve bu 4 pozisyonun TÜM ikili kombinasyonları 149K gerçek
-örnekle doygun şekilde örneklenmiş — yani Potts modelinin çift-yönlü
-terimleri, bu spesifik sistemde erişilebilir sinyalin büyük kısmını zaten
-yakalıyor. GNN'in 53.840 parametresi, geriye kalan (küçük) "yüksek
-mertebeden artık" sinyali öğrenmek için sadece 5000 örnekle **aşırı
-kapasiteli** — bu da gürültüye uyum sağlayıp genelleme performansını
-düşürüyor. Bu, GNN residual mimarisinin genel olarak işe yaramadığı
-anlamına gelmez; bu **spesifik, düşük-boyutlu (4 pozisyon) benchmark**
-için, ek karmaşıklığın gerekçelendirilemediği anlamına gelir — dürüst ve
-bilimsel olarak değerli bir negatif sonuç.
+**Olası bir açıklama (hipotez — kanıtlanmış bir nedensel mekanizma değil):**
+GB1'in ölçülebilir epistazisi 4 pozisyonda yoğunlaşmış ve bu 4 pozisyonun
+ikili kombinasyonları çok sayıda gerçek örnekle yoğun şekilde örneklenmiş
+olabilir — bu durumda Potts modelinin çift-yönlü terimleri, bu spesifik
+sistemde erişilebilir sinyalin büyük kısmını zaten yakalıyor olabilir ve
+GNN'in 53.840 parametresi, geriye kalan (küçük) "yüksek mertebeden artık"
+sinyali öğrenmek için 5000 örnekle aşırı kapasiteli olup gürültüye uyum
+sağlıyor olabilir. **Bu bir hipotezdir; yukarıdaki ablasyon verisi bu
+mekanizmayı dışlamıyor, ancak onu nedensel olarak da kanıtlamıyor.** Kesin
+olarak söylenebilecek olan, bu **spesifik, düşük-boyutlu (4 pozisyon) ve tek
+DMS ailesinden oluşan** kıyasta, GNN residual'ın ek karmaşıklığının
+gerekçelendirilemediğidir — dürüst ve bilimsel olarak değerli bir negatif
+sonuç. Bu sonuç, GNN residual mimarisinin genel olarak işe yaramadığı
+anlamına **gelmez**.
 
 **Gelecek çalışma için öneriler:** (a) daha fazla pozisyonun doğal olarak
 değiştiği bir DMS veri seti (örn. tam-domain doygunluk mutagenezi) ile

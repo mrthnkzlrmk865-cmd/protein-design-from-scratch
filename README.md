@@ -6,7 +6,7 @@ Everything in this repository — the statistical model that learns which amino 
 
 ## What this project actually does
 
-Proteins evolve as a family, and the positions in a protein that physically touch each other in 3D tend to mutate *together* — if one residue changes, a nearby one often changes to compensate. This is called **coevolution**, and it turns out you can detect it purely from a large alignment of a protein family's sequences, without ever looking at a 3D structure. That coevolution signal is a genuine, usable proxy for which residues are in contact, and for how a mutation is likely to affect a protein's fitness.
+Proteins evolve as a family, and the positions in a protein that physically touch each other in 3D tend to mutate *together* — if one residue changes, a nearby one often changes to compensate. This is called **coevolution**, and it turns out you can detect it purely from a large alignment of a protein family's sequences, without ever looking at a 3D structure. In this repo, that coevolution signal is a genuine, usable proxy for **which residues are in contact** — a claim tested directly on two protein families below. Whether the same pairwise signal also predicts **how a mutation affects a protein's fitness** is a separate and much harder question: this repo tests it on only a *single* experimental dataset (GB1), with mixed results, and does **not** establish coevolution as a general predictor of mutational effects across proteins.
 
 This repo builds that idea up in three stages:
 
@@ -31,13 +31,15 @@ The green lines below are coupling predictions that turned out to be real 3D con
 
 ![3D coupling map on PF02826/2NAD](figures/pymol_mapping_PF02826_L5.png)
 
-The same pipeline was re-run on a second, independent protein family (PF00018, an SH3 domain) against PDB 1SHG, with no code changes beyond pointing it at new data — Top-L/5 precision came out to 0.500 there, which is a real cross-family check, not a cherry-picked number.
+The same pipeline was re-run on a second, independent protein family (PF00018, an SH3 domain) against PDB 1SHG, with no code changes beyond pointing it at new data — Top-L/5 precision came out to 0.500 there, which is a real cross-family check, not a cherry-picked number. To be precise about what this shows: it is a cross-family check of **contact prediction** on two families. It is *not* evidence that mutation-effect prediction generalizes across families — that is a different task, tested here on one dataset only (GB1, below), and two contact-prediction results do not establish cross-family generalization of mutational-effect prediction.
 
 ![3D coupling map on PF00018/1SHG](figures/pymol_mapping_PF00018_L5.png)
 
 ### A real experimental benchmark: GB1
 
-The best test of any fitness-prediction model is real experimental data. I used Wu et al. 2016's GB1 dataset — 149,361 real, experimentally measured fitness values for combinations of mutations at four positions of the protein G B1 domain — checked against the real structure 1PGB.
+The best test of any fitness-prediction model is real experimental data. I used the GB1 dataset from Wu et al. 2016 (*eLife* 5:e16965) — 149,361 experimentally measured variants covering combinations of mutations at four positions of the protein G B1 domain (of the 160,000-variant combinatorial space; ~93% coverage). This repo consumes the dataset as redistributed via `fhalab/MLDE` (a derivative-source chain; see `docs/math_derivation.md` §8.1).
+
+A note on what "fitness" means here, so the number is not over-read: the experimental label is a composite, assay-specific in-vitro measurement from mRNA display plus sequencing enrichment that reflects **both folding stability and IgG-Fc binding**, normalized so wild-type = 1. It is **not** a pure binding affinity, **not** a direct ΔG, **not** organismal fitness, and **not** a universal or transferable protein-quality scale. The structure 1PGB is used separately, only to describe the spatial clustering of the four positions — it is **not** the source of the fitness labels. The publication's own figure supplement references 1PGA: 1PGA and 1PGB are distinct PDB entries, but both represent the same 56-residue B1 domain — two crystal forms described in the same structural study (Gallagher et al. 1994), reported as very similar (~0.25 Å Cα RMSD) yet not identical entries.
 
 | Model | Spearman | Pearson |
 |---|---|---|
@@ -46,7 +48,9 @@ The best test of any fitness-prediction model is real experimental data. I used 
 
 ![GB1 predicted vs experimental fitness](figures/gb1_prediction_scatter.png)
 
-**The honest result: adding the GNN made predictions *worse*, not better.** I didn't hide this. I dug into why, and the most likely explanation is that GB1's real epistasis is concentrated in just four positions, which the pairwise Potts model already fits well from 149k real examples — there isn't much higher-order signal left over for a 54,000-parameter GNN to usefully learn from only 5,000 training examples, so it ends up fitting noise instead. The heatmap below shows the smoking gun: the GNN's learned corrections are huge for any pair touching one specific position, even though the real 3D structure gives no reason for that position to be special.
+**The honest result: adding the GNN made predictions *worse*, not better.** I didn't hide this. I dug into why, and one plausible explanation — a hypothesis, not a proven causal mechanism — is that GB1's measurable epistasis is concentrated in just four positions, which the pairwise Potts model may already fit well from many real examples, leaving little higher-order signal for a 54,000-parameter GNN to usefully learn from only 5,000 training examples, so it may end up fitting noise instead. The heatmap below is consistent with this: the GNN's learned corrections are large for any pair touching one specific position, even though the 3D structure gives no reason for that position to be special. (The ablation data do not rule this mechanism out, but they do not prove it either.)
+
+These GB1 numbers come from a **single real DMS family**, a **random** split over four-position combinatorial data, and a **single-seed** default configuration. No trained checkpoint is committed to the repo (`data/checkpoints/` is gitignored), so the table reports one run rather than a reproducible artifact; the scores are a *within-assay* ranking measure, not directly comparable to other assays or to benchmarks like ProteinGym, and they have not been independently reproduced here. They should be read as *previously reported in this repo*, distinct from *independently verified*.
 
 ![GB1 epistatic quartet structure vs learned coupling](figures/gb1_epistatic_quartet_heatmap.png)
 
